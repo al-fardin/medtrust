@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from app.config import get_cors_origins, get_provider_chain, get_uploads_dir
@@ -9,10 +9,13 @@ from app.db import get_conn
 from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms
 from app.services.kb_manager import KBManager
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
+from app.services.supabase_sync import SupabaseSyncService, trigger_background_sync
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Restore persistent SQLite snapshot from Supabase Storage (if configured) before opening DB
+    SupabaseSyncService().restore_from_supabase()
     conn = get_conn()
     try:
         KBManager().seed_clinical_kb(conn)
@@ -37,6 +40,18 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def supabase_mutation_sync_middleware(request: Request, call_next):
+        response = await call_next(request)
+        if (
+            request.method in {"POST", "PUT", "DELETE"}
+            and 200 <= response.status_code < 300
+            and request.url.path.startswith("/api/")
+            and not request.url.path.startswith("/api/compare/")
+        ):
+            trigger_background_sync()
+        return response
+
     @app.get("/api/health")
     def health():
         providers = [p["name"] for p in get_provider_chain()]
@@ -45,6 +60,7 @@ def create_app() -> FastAPI:
             "service": "medtrust-rag",
             "llm_providers": providers,
             "ai_ready": bool(providers),
+            "supabase_connected": SupabaseSyncService().is_configured(),
         }
 
     @app.get("/api/files/{filename}")
@@ -56,6 +72,8 @@ def create_app() -> FastAPI:
         target = (uploads_root / filename).resolve()
         if not target.is_relative_to(uploads_root):
             raise HTTPException(status_code=400, detail="Invalid filename")
+        if not target.exists():
+            SupabaseSyncService().restore_upload_if_missing(filename)
         if not target.exists() or not target.is_file():
             raise HTTPException(status_code=404, detail="File not found")
         ext = target.suffix.lower()
