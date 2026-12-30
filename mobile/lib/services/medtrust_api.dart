@@ -15,7 +15,7 @@ class MedTrustApiClient {
     if (!hasServer) {
       return {'ok': false, 'message': 'No cloud backend configured (Standalone MedEx mode active)'};
     }
-    final resp = await http.get(Uri.parse('$_cleanBase/api/health')).timeout(const Duration(seconds: 6));
+    final resp = await http.get(Uri.parse('$_cleanBase/api/health')).timeout(const Duration(seconds: 45));
     if (resp.statusCode == 200) {
       final j = jsonDecode(resp.body) as Map<String, dynamic>;
       return {'ok': true, ...j};
@@ -45,7 +45,7 @@ class MedTrustApiClient {
 
   Future<List<Map<String, dynamic>>> listPatients() async {
     if (!hasServer) return [];
-    final resp = await http.get(Uri.parse('$_cleanBase/api/patients')).timeout(const Duration(seconds: 8));
+    final resp = await http.get(Uri.parse('$_cleanBase/api/patients')).timeout(const Duration(seconds: 45));
     if (resp.statusCode != 200) throw Exception('Failed to load profiles');
     return List<Map<String, dynamic>>.from(jsonDecode(resp.body) as List);
   }
@@ -73,13 +73,13 @@ class MedTrustApiClient {
   }
 
   Future<Map<String, dynamic>> getSchedule(String patientId) async {
-    final resp = await http.get(Uri.parse('$_cleanBase/api/schedule/$patientId')).timeout(const Duration(seconds: 8));
+    final resp = await http.get(Uri.parse('$_cleanBase/api/schedule/$patientId')).timeout(const Duration(seconds: 45));
     if (resp.statusCode != 200) throw Exception('Could not load schedule');
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }
 
   Future<Map<String, dynamic>> runAudit(String patientId) async {
-    final resp = await http.post(Uri.parse('$_cleanBase/api/audit/$patientId/run')).timeout(const Duration(seconds: 12));
+    final resp = await http.post(Uri.parse('$_cleanBase/api/audit/$patientId/run')).timeout(const Duration(seconds: 45));
     if (resp.statusCode != 200) throw Exception('Could not run safety audit');
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }
@@ -156,7 +156,7 @@ class MedTrustApiClient {
             'language': language,
           }),
         )
-        .timeout(const Duration(seconds: 25));
+        .timeout(const Duration(seconds: 50));
     if (resp.statusCode != 200) throw Exception('Care AI request failed');
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }

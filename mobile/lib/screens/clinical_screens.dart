@@ -175,9 +175,10 @@ class _RoutineAndAuditScreenState extends State<RoutineAndAuditScreen> {
   @override
   Widget build(BuildContext context) {
     final bn = widget.isBangla;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     if (!widget.api.hasServer) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 134 + bottomInset),
         children: [CloudNoticeCard(onOpenSettings: widget.onOpenSettings, isBangla: bn)],
       );
     }
@@ -212,7 +213,7 @@ class _RoutineAndAuditScreenState extends State<RoutineAndAuditScreen> {
       final slots = List<Map<String, dynamic>>.from(_data?['slots'] as List? ?? []);
       final notes = List<Map<String, dynamic>>.from(_data?['spacing_notes'] as List? ?? []);
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 124 + bottomInset),
         children: [
           Row(
             children: [
@@ -310,7 +311,7 @@ class _RoutineAndAuditScreenState extends State<RoutineAndAuditScreen> {
     final riskCol = risk == 'red' ? MedTrustColors.rose : (risk == 'amber' ? MedTrustColors.amber : MedTrustColors.emerald);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 124 + bottomInset),
       children: [
         Row(
           children: [
@@ -440,9 +441,10 @@ class _CareAiScreenState extends State<CareAiScreen> {
   @override
   Widget build(BuildContext context) {
     final bn = widget.isBangla;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     if (!widget.api.hasServer) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 134 + bottomInset),
         children: [CloudNoticeCard(onOpenSettings: widget.onOpenSettings, isBangla: bn)],
       );
     }
@@ -493,7 +495,7 @@ class _CareAiScreenState extends State<CareAiScreen> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 98),
+          padding: EdgeInsets.fromLTRB(16, 6, 16, 118 + MediaQuery.viewPaddingOf(context).bottom),
           child: Row(
             children: [
               Expanded(

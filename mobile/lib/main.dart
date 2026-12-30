@@ -1,5 +1,7 @@
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/clinical_screens.dart';
 import 'screens/compare_screen.dart';
@@ -8,6 +10,16 @@ import 'theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+    ),
+  );
   runApp(const MedTrustApp());
 }
 
@@ -224,8 +236,12 @@ class _MedTrustShellState extends State<MedTrustShell> {
 
   Widget _buildHomeTab() {
     final bn = _isBangla;
+    final sysBottom = math.max(
+      MediaQuery.viewPaddingOf(context).bottom,
+      MediaQuery.paddingOf(context).bottom,
+    );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 110),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 132 + sysBottom),
       children: [
         GlassCard(
           child: Column(
@@ -440,54 +456,69 @@ class _MedTrustShellState extends State<MedTrustShell> {
           ],
         ),
         body: IndexedStack(index: _tabIndex, children: pages),
-        bottomNavigationBar: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(32),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-              child: Container(
-                height: 64,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF140A24).withValues(alpha: 0.86),
-                  borderRadius: BorderRadius.circular(32),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: List.generate(navItems.length, (i) {
-                    final active = _tabIndex == i;
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(24),
-                      onTap: () => setState(() => _tabIndex = i),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              navItems[i].$1,
-                              size: 22,
-                              color: active ? MedTrustColors.violetLight : MedTrustColors.textMuted,
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              navItems[i].$2,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                                color: active ? Colors.white : MedTrustColors.textMuted,
-                              ),
-                            ),
-                          ],
+        bottomNavigationBar: Builder(
+          builder: (ctx) {
+            final sysBottom = math.max(
+              MediaQuery.viewPaddingOf(ctx).bottom,
+              MediaQuery.paddingOf(ctx).bottom,
+            );
+            return Padding(
+              padding: EdgeInsets.fromLTRB(14, 0, 14, sysBottom + 18),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(32),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                  child: Container(
+                    height: 66,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF140A24).withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(32),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
                         ),
-                      ),
-                    );
-                  }),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: List.generate(navItems.length, (i) {
+                        final active = _tabIndex == i;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(24),
+                          onTap: () => setState(() => _tabIndex = i),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  navItems[i].$1,
+                                  size: 22,
+                                  color: active ? MedTrustColors.violetLight : MedTrustColors.textMuted,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  navItems[i].$2,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                                    color: active ? Colors.white : MedTrustColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
