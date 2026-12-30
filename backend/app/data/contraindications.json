@@ -1,0 +1,155 @@
+{
+  "metadata": {
+    "pack_id": "medtrust-clinical-contraindications-v1",
+    "source": "Curated Clinical Safety Reference (KDIGO / BNF / FDA / GINA)"
+  },
+  "drug_lab": [
+    {
+      "id": "dl-nsaid-creatinine",
+      "drug_type": "class", "drug_value": "NSAID",
+      "biomarker_code": "CREATININE",
+      "operator": ">", "threshold": 1.4,
+      "severity": "major",
+      "title": "NSAID Painkiller with Elevated Serum Creatinine",
+      "explanation": "NSAIDs (Diclofenac, Ketorolac, Naproxen, Ibuprofen, Etoricoxib) reduce kidney blood flow and can worsen kidney function when Serum Creatinine is already elevated.",
+      "doctor_question": "My recent Serum Creatinine is elevated—is taking this NSAID safe for my kidneys, or should we consider a kidney-safer pain option?",
+      "citation": "KDIGO CKD Clinical Practice Guideline — Nephrotoxin Avoidance"
+    },
+    {
+      "id": "dl-nsaid-egfr",
+      "drug_type": "class", "drug_value": "NSAID",
+      "biomarker_code": "EGFR",
+      "operator": "<", "threshold": 60,
+      "severity": "major",
+      "title": "NSAID Use with Reduced eGFR (<60)",
+      "explanation": "With eGFR below 60 mL/min, systemic NSAIDs carry significant risk of acute-on-chronic kidney injury.",
+      "doctor_question": "Because my eGFR is below 60, should I avoid this NSAID painkiller?",
+      "citation": "KDIGO CKD Guideline — NSAID Contraindication"
+    },
+    {
+      "id": "dl-metformin-creatinine",
+      "drug_type": "generic", "drug_value": "Metformin",
+      "biomarker_code": "CREATININE",
+      "operator": ">", "threshold": 1.8,
+      "severity": "major",
+      "title": "Metformin Renal Dose Review Needed (Elevated Creatinine)",
+      "explanation": "Metformin is cleared by the kidneys. When Creatinine rises (or eGFR falls below 45/30), dose reduction or discontinuation by a physician is needed to prevent lactic acidosis.",
+      "doctor_question": "Given my elevated Creatinine, do we need to check my eGFR and adjust my Metformin dose?",
+      "citation": "FDA / ADA / KDIGO Metformin Renal Thresholds"
+    },
+    {
+      "id": "dl-metformin-egfr",
+      "drug_type": "generic", "drug_value": "Metformin",
+      "biomarker_code": "EGFR",
+      "operator": "<", "threshold": 30,
+      "severity": "major",
+      "title": "Metformin Contraindicated when eGFR < 30",
+      "explanation": "Metformin is contraindicated at eGFR below 30 mL/min due to lactic acidosis risk.",
+      "doctor_question": "My eGFR is under 30—should my doctor switch me off Metformin to a kidney-safe diabetes regimen?",
+      "citation": "FDA / KDIGO Metformin eGFR<30 Contraindication"
+    },
+    {
+      "id": "dl-arb-potassium",
+      "drug_type": "class", "drug_value": "ARB",
+      "biomarker_code": "POTASSIUM",
+      "operator": ">", "threshold": 5.2,
+      "severity": "major",
+      "title": "ARB Medicine with Elevated Serum Potassium",
+      "explanation": "ARBs (Olmesartan, Losartan, Telmisartan, Valsartan) can raise potassium levels further when potassium is already above 5.2 mmol/L.",
+      "doctor_question": "My serum potassium is above normal—should we recheck potassium or adjust my ARB dose?",
+      "citation": "KDIGO / BNF Hyperkalemia Management"
+    },
+    {
+      "id": "dl-acei-potassium",
+      "drug_type": "class", "drug_value": "ACE Inhibitor",
+      "biomarker_code": "POTASSIUM",
+      "operator": ">", "threshold": 5.2,
+      "severity": "major",
+      "title": "ACE Inhibitor with Elevated Serum Potassium",
+      "explanation": "ACE inhibitors retain potassium; elevated baseline potassium warrants physician review.",
+      "doctor_question": "Should my ACE inhibitor or diet be adjusted given my elevated potassium?",
+      "citation": "KDIGO / BNF ACEi Hyperkalemia Guidance"
+    },
+    {
+      "id": "dl-statin-alt",
+      "drug_type": "class", "drug_value": "Statin",
+      "biomarker_code": "ALT",
+      "operator": ">", "threshold": 120,
+      "severity": "major",
+      "title": "Statin Therapy with Markedly Elevated Liver Enzyme (ALT/SGPT)",
+      "explanation": "ALT greater than ~3x upper limit of normal requires physician evaluation before continuing or increasing statin doses.",
+      "doctor_question": "My ALT/SGPT is significantly elevated—should we review my statin dose and liver workup?",
+      "citation": "ACC/AHA & BNF Statin Hepatotoxicity Monitoring"
+    },
+    {
+      "id": "dl-paracetamol-alt",
+      "drug_type": "generic", "drug_value": "Paracetamol",
+      "biomarker_code": "ALT",
+      "operator": ">", "threshold": 120,
+      "severity": "moderate",
+      "title": "Paracetamol Caution with Elevated Liver Enzyme (ALT/SGPT)",
+      "explanation": "With markedly elevated ALT/SGPT, daily maximum Paracetamol intake should be strictly limited under doctor guidance.",
+      "doctor_question": "What is my safe maximum daily Paracetamol dose given my current ALT/SGPT level?",
+      "citation": "BNF Paracetamol Hepatic Impairment Caution"
+    },
+    {
+      "id": "dl-steroid-hba1c",
+      "drug_type": "class", "drug_value": "Corticosteroid",
+      "biomarker_code": "HBA1C",
+      "operator": ">", "threshold": 7.0,
+      "severity": "moderate",
+      "title": "Oral Steroid Can Spike Blood Sugar",
+      "explanation": "Prednisolone and systemic steroids raise blood glucose significantly in patients with elevated HbA1c/diabetes.",
+      "doctor_question": "Since my HbA1c is elevated, how closely should I monitor blood sugar while taking this steroid?",
+      "citation": "ADA Steroid-Induced Hyperglycemia Guidance"
+    }
+  ],
+  "drug_condition": [
+    {
+      "id": "dc-nonselective-bb-asthma",
+      "drug_type": "class", "drug_value": "Beta Blocker (Non-Selective)",
+      "condition_keywords": ["asthma", "bronchospasm", "copd"],
+      "severity": "major",
+      "title": "Non-Selective Beta-Blocker in Asthma/Airway Disease",
+      "explanation": "Propranolol blocks airway beta-2 receptors and can trigger severe bronchospasm/asthma attacks.",
+      "doctor_question": "Because I have asthma, is Propranolol safe or should a safer alternative be used?",
+      "citation": "GINA / BNF Beta-Blocker Asthma Contraindication"
+    },
+    {
+      "id": "dc-nsaid-ulcer",
+      "drug_type": "class", "drug_value": "NSAID",
+      "condition_keywords": ["peptic ulcer", "gastric ulcer", "gi bleed", "pud"],
+      "severity": "major",
+      "title": "NSAID Risk with Peptic Ulcer History",
+      "explanation": "NSAIDs directly irritate gastric mucosa and increase ulcer perforation/bleeding risk.",
+      "doctor_question": "Given my ulcer history, is this NSAID safe or should we use an alternative pain reliever?",
+      "citation": "ACG / BNF Peptic Ulcer NSAID Contraindication"
+    },
+    {
+      "id": "dc-nsaid-ckd",
+      "drug_type": "class", "drug_value": "NSAID",
+      "condition_keywords": ["ckd", "chronic kidney", "renal failure", "kidney disease"],
+      "severity": "major",
+      "title": "NSAID Avoidance in Chronic Kidney Disease (CKD)",
+      "explanation": "Patients with CKD should generally avoid systemic NSAIDs due to accelerated decline in kidney function.",
+      "doctor_question": "With my kidney disease history, should I avoid this NSAID and ask for a kidney-safe option?",
+      "citation": "KDIGO CKD Patient Safety Guideline"
+    }
+  ],
+  "population_gates": {
+    "pregnancy_high_risk": [
+      {"drug_type": "class", "drug_value": "ARB", "severity": "major", "title": "Pregnancy Contraindication: ARB Blood Pressure Medicine", "explanation": "ARBs (Olmesartan, Losartan, Telmisartan, Valsartan) can cause serious fetal kidney and developmental harm in pregnancy.", "doctor_question": "I am pregnant—do we need to urgently transition my ARB blood pressure medicine to a pregnancy-safe alternative?", "citation": "FDA Boxed Warning / ACOG Pregnancy Hypertension Guideline"},
+      {"drug_type": "class", "drug_value": "ACE Inhibitor", "severity": "major", "title": "Pregnancy Contraindication: ACE Inhibitor", "explanation": "ACE Inhibitors carry major fetal toxicity risks in pregnancy.", "doctor_question": "I am pregnant—please review my ACE inhibitor for a pregnancy-safe switch.", "citation": "FDA Boxed Warning / BNF"},
+      {"drug_type": "class", "drug_value": "Statin", "severity": "major", "title": "Pregnancy Caution: Statin Therapy", "explanation": "Statins are generally avoided during pregnancy unless specifically directed for severe familial hypercholesterolemia.", "doctor_question": "Should my statin be paused during pregnancy?", "citation": "FDA / ACC Pregnancy Lipid Guidance"},
+      {"drug_type": "class", "drug_value": "NSAID", "severity": "major", "title": "Pregnancy Warning: NSAIDs (Especially ≥20 Weeks)", "explanation": "NSAIDs after 20 weeks of pregnancy risk fetal kidney dysfunction and premature ductus arteriosus closure.", "doctor_question": "Is this NSAID safe at my stage of pregnancy?", "citation": "FDA Drug Safety Communication (NSAIDs in Pregnancy)"},
+      {"drug_type": "class", "drug_value": "Tetracycline", "severity": "major", "title": "Pregnancy Contraindication: Tetracycline/Doxycycline", "explanation": "Tetracyclines can affect fetal bone and tooth development.", "doctor_question": "Should a pregnancy-safe antibiotic replace Doxycycline?", "citation": "BNF / FDA Pregnancy Antibiotic Safety"},
+      {"drug_type": "class", "drug_value": "Fluoroquinolone", "severity": "major", "title": "Pregnancy Precaution: Fluoroquinolone Antibiotic", "explanation": "Fluoroquinolones are generally avoided during pregnancy when safer alternatives exist.", "doctor_question": "Is there a safer antibiotic alternative during pregnancy?", "citation": "BNF Pregnancy Guidance"},
+      {"drug_type": "class", "drug_value": "Anticoagulant", "severity": "major", "title": "Pregnancy Contraindication: Warfarin", "explanation": "Warfarin crosses the placenta and carries teratogenic and bleeding risks; specialist obstetric hematology care is required.", "doctor_question": "I am pregnant and on Warfarin—do I need immediate specialist review?", "citation": "ACOG / BNF Anticoagulation in Pregnancy"}
+    ],
+    "pediatric_high_risk": [
+      {"drug_type": "generic", "drug_value": "Aspirin", "max_age": 16, "severity": "major", "title": "Pediatric Safety Warning: Aspirin (<16 Years)", "explanation": "Aspirin in children/teens during viral illness is linked to Reye's syndrome unless specifically prescribed by a pediatric specialist (e.g., Kawasaki disease).", "doctor_question": "Was Aspirin specifically indicated for this child's age?", "citation": "BNF / AAP Reye's Syndrome Safety Rule"},
+      {"drug_type": "class", "drug_value": "Fluoroquinolone", "max_age": 18, "severity": "major", "title": "Pediatric Precaution: Fluoroquinolone (<18 Years)", "explanation": "Fluoroquinolones are generally reserved in children due to joint/cartilage safety concerns unless specifically indicated.", "doctor_question": "Is Ciprofloxacin/Levofloxacin specifically required for this child, or is another pediatric antibiotic preferred?", "citation": "AAP / BNF Pediatric Antimicrobial Safety"},
+      {"drug_type": "class", "drug_value": "Tetracycline", "max_age": 8, "severity": "major", "title": "Pediatric Warning: Tetracycline/Doxycycline (<8 Years)", "explanation": "Tetracyclines can cause permanent tooth staining in young children.", "doctor_question": "Is Doxycycline specifically needed for a child under 8?", "citation": "BNF / AAP Pediatric Guidance"}
+    ]
+  }
+}

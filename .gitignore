@@ -1,0 +1,40 @@
+# Environment & secrets
+.env
+*.env.local
+backend/.env
+frontend/.env.local
+
+# Local runtime patient data & uploads (100% private on F: drive)
+/data/
+/backend/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Flutter / Android build artifacts
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins*
+mobile/android/.gradle/
+mobile/android/local.properties
+*.apk
+*.aab
+
+# Superpowers scratch
+.superpowers/
+
+# OS / Editor
+.DS_Store
+Thumbs.db

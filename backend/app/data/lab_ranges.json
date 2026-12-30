@@ -1,0 +1,99 @@
+{
+  "metadata": {
+    "pack_id": "medtrust-lab-ranges-v1",
+    "source": "Standard Adult Clinical Reference Ranges (ADA / KDIGO / WHO / ACC-AHA)",
+    "note": "Reference ranges vary slightly by laboratory assay and apply to non-pregnant adults unless noted."
+  },
+  "biomarkers": [
+    {
+      "code": "HBA1C", "name": "HbA1c", "aliases": ["Glycated Hemoglobin", "A1C", "HbA1c"],
+      "unit": "%", "ref_low": 4.0, "ref_high": 5.6, "panic_low": null, "panic_high": 12.0,
+      "plain_en": "Shows your average blood sugar level over the past 2 to 3 months. Below 5.7% is normal, 5.7–6.4% is prediabetes range, and 6.5%+ indicates diabetes management territory.",
+      "plain_bn": "এটি গত ২–৩ মাসের গড় রক্তে শর্করার (সুগার) মাত্রা দেখায়। ৫.৭%-এর নিচে স্বাভাবিক; ডায়াবেটিস রোগীদের ক্ষেত্রে ডাক্তাররা সাধারণত ৭%-এর নিচে রাখার চেষ্টা করেন।"
+    },
+    {
+      "code": "FBS", "name": "Fasting Blood Glucose", "aliases": ["Fasting Sugar", "FBS", "FPG", "Fasting Glucose"],
+      "unit": "mg/dL", "ref_low": 70, "ref_high": 99, "panic_low": 55, "panic_high": 400,
+      "plain_en": "Blood sugar measured after at least 8 hours without food. Very low (<55) or very high (>400) needs immediate medical attention.",
+      "plain_bn": "অন্তত ৮ ঘণ্টা খালি পেটে থাকার পর রক্তে শর্করার মাত্রা। খুব কমে গেলে (<৫৫) বা অতিরিক্ত বেশি হলে (>৪০০) দ্রুত জরুরি চিকিৎসা প্রয়োজন।"
+    },
+    {
+      "code": "CREATININE", "name": "Serum Creatinine", "aliases": ["Creatinine", "S. Creatinine", "Cr"],
+      "unit": "mg/dL", "ref_low": 0.6, "ref_high": 1.3, "panic_low": null, "panic_high": 5.0,
+      "plain_en": "Measures how efficiently your kidneys filter waste from blood. Rising creatinine over time signals your kidneys need gentler care and review of kidney-straining medicines like NSAIDs.",
+      "plain_bn": "কিডনি রক্ত থেকে বর্জ্য কতটা ভালোভাবে ছেঁকে ফেলতে পারছে তা বোঝায়। ক্রিয়েটিনিন ধীরে ধীরে বাড়তে থাকলে কিডনির ওপর চাপ পড়ছে বোঝা যায়—এ অবস্থায় পেইনকিলারসহ কিছু ওষুধ ডাক্তারকে দিয়ে যাচাই করা খুব জরুরি।"
+    },
+    {
+      "code": "EGFR", "name": "eGFR", "aliases": ["Estimated GFR", "GFR"],
+      "unit": "mL/min/1.73m2", "ref_low": 60, "ref_high": 130, "panic_low": 15, "panic_high": null,
+      "plain_en": "Estimates overall kidney filtering power. 60 or higher is generally good; lower numbers help doctors adjust kidney-cleared medicine doses safely.",
+      "plain_bn": "কিডনির ফিল্টার করার সার্বিক ক্ষমতা দেখায়। ৬০-এর ওপরে থাকা ভালো; কম হলে কিছু ওষুধের ডোজ ডাক্তারকে দিয়ে সমন্বয় করতে হয়।"
+    },
+    {
+      "code": "POTASSIUM", "name": "Serum Potassium", "aliases": ["Potassium", "K+", "S. Potassium"],
+      "unit": "mmol/L", "ref_low": 3.5, "ref_high": 5.1, "panic_low": 2.8, "panic_high": 6.0,
+      "plain_en": "Essential mineral for steady heartbeat and muscle function. Both very low and very high levels require prompt physician review.",
+      "plain_bn": "হৃদস্পন্দন ও মাংসপেশির স্বাভাবিক কাজের জন্য জরুরি খনিজ। মাত্রা খুব কম বা ৬.০-এর বেশি হলে দ্রুত ডাক্তারের পরামর্শ নিতে হয়।"
+    },
+    {
+      "code": "ALT", "name": "ALT (SGPT)", "aliases": ["SGPT", "ALT", "Alanine Aminotransferase"],
+      "unit": "U/L", "ref_low": 7, "ref_high": 45, "panic_low": null, "panic_high": 300,
+      "plain_en": "A liver enzyme that rises when liver cells are stressed (e.g., fatty liver, viral infection, or certain medicines). Mild elevation is common and manageable with doctor guidance.",
+      "plain_bn": "লিভারের একটি এনজাইম—ফ্যাটি লিভার, সংক্রমণ বা কিছু ওষুধের প্রভাবে এটি বাড়তে পারে। হালকা বাড়তি থাকলে আতঙ্কিত না হয়ে ডাক্তারের সাথে কারণ যাচাই করুন।"
+    },
+    {
+      "code": "AST", "name": "AST (SGOT)", "aliases": ["SGOT", "AST", "Aspartate Aminotransferase"],
+      "unit": "U/L", "ref_low": 8, "ref_high": 40, "panic_low": null, "panic_high": 300,
+      "plain_en": "Enzyme found in liver and muscles; interpreted alongside ALT/SGPT by your doctor.",
+      "plain_bn": "লিভার ও মাংসপেশির এনজাইম; ডাক্তাররা সাধারণত SGPT-এর সাথে মিলিয়ে এটি মূল্যায়ন করেন।"
+    },
+    {
+      "code": "LDL", "name": "LDL Cholesterol", "aliases": ["LDL", "LDL-C", "Bad Cholesterol"],
+      "unit": "mg/dL", "ref_low": 0, "ref_high": 100, "panic_low": null, "panic_high": 250,
+      "plain_en": "Often called 'bad' cholesterol because excess amounts can build up in blood vessels. Lower targets (<70 or <100) are often set for heart/diabetes patients.",
+      "plain_bn": "এটি রক্তনালীতে জমে যাওয়া ক্ষতিকর কোলেস্টেরল। হার্ট বা ডায়াবেটিস রোগীদের ক্ষেত্রে এটি নিয়ন্ত্রণে রাখা খুব গুরুত্বপূর্ণ।"
+    },
+    {
+      "code": "HDL", "name": "HDL Cholesterol", "aliases": ["HDL", "HDL-C", "Good Cholesterol"],
+      "unit": "mg/dL", "ref_low": 40, "ref_high": 100, "panic_low": null, "panic_high": null,
+      "plain_en": "'Good' protective cholesterol that helps clear excess cholesterol from blood vessels; higher values are generally better.",
+      "plain_bn": "ভালো কোলেস্টেরল যা রক্তনালী সুরক্ষিত রাখে—এটির মাত্রা স্বাভাবিক বা বেশি থাকা ভালো।"
+    },
+    {
+      "code": "TG", "name": "Triglycerides", "aliases": ["TG", "Serum Triglycerides"],
+      "unit": "mg/dL", "ref_low": 0, "ref_high": 150, "panic_low": null, "panic_high": 500,
+      "plain_en": "Blood fats closely tied to refined carbs, sugary foods, and metabolic health. Diet, walking, and doctor-guided care improve this well.",
+      "plain_bn": "রক্তের চর্বি যা অতিরিক্ত শর্করা বা ভাজাপোড়া খাবারের সাথে সম্পর্কিত; নিয়মিত হাঁটা ও খাদ্যাভ্যাসে এটি অনেক কমে।"
+    },
+    {
+      "code": "HEMOGLOBIN", "name": "Hemoglobin (Hb)", "aliases": ["Hb", "Hgb", "Haemoglobin", "Hemoglobin"],
+      "unit": "g/dL", "ref_low": 12.0, "ref_high": 17.0, "panic_low": 7.0, "panic_high": 20.0,
+      "plain_en": "Oxygen-carrying protein in red blood cells. Low values indicate anemia (causing tiredness); very low (<7) requires urgent medical evaluation.",
+      "plain_bn": "রক্তে অক্সিজেন বহনকারী প্রোটিন। কমে গেলে রক্তশূন্যতা ও ক্লান্তি হয়; ৭-এর নিচে নামলে দ্রুত চিকিৎসা দরকার।"
+    },
+    {
+      "code": "TSH", "name": "TSH (Thyroid Stimulating Hormone)", "aliases": ["TSH", "Serum TSH"],
+      "unit": "uIU/mL", "ref_low": 0.4, "ref_high": 4.5, "panic_low": null, "panic_high": 50.0,
+      "plain_en": "Primary thyroid balance signal. High TSH usually means an underactive thyroid (hypothyroidism); low TSH suggests an overactive thyroid.",
+      "plain_bn": "থাইরয়েডের ভারসাম্য দেখার মূল পরীক্ষা। TSH বেশি মানে থাইরয়েড ধীরগতির, কম মানে অতিরিক্ত সক্রিয়।"
+    },
+    {
+      "code": "PLATELETS", "name": "Platelet Count", "aliases": ["PLT", "Platelets"],
+      "unit": "x10^9/L", "ref_low": 150, "ref_high": 450, "panic_low": 50, "panic_high": 1000,
+      "plain_en": "Cells that help blood clot normally. Very low levels (<50) need urgent physician evaluation (important in dengue/viral fevers).",
+      "plain_bn": "রক্ত জমাট বাঁধতে সাহায্য করে। ৫০-এর নিচে নেমে গেলে (বিশেষ করে ডেঙ্গু/জ্বরে) দ্রুত ডাক্তারের তত্ত্বাবধান প্রয়োজন।"
+    },
+    {
+      "code": "URIC_ACID", "name": "Serum Uric Acid", "aliases": ["Uric Acid", "S. Uric Acid"],
+      "unit": "mg/dL", "ref_low": 3.4, "ref_high": 7.0, "panic_low": null, "panic_high": 13.0,
+      "plain_en": "Waste product from purines; high levels can sometimes trigger gout joint pain.",
+      "plain_bn": "মাত্রা বেশি হলে কখনো কখনো জয়েন্টে ব্যথা (গাউট) হতে পারে; পানি পান ও খাদ্যাভ্যাসে নিয়ন্ত্রণ করা যায়।"
+    },
+    {
+      "code": "VIT_D", "name": "Vitamin D (25-OH)", "aliases": ["25-OH Vitamin D", "Vitamin D"],
+      "unit": "ng/mL", "ref_low": 30, "ref_high": 100, "panic_low": null, "panic_high": 150,
+      "plain_en": "Supports bone strength, immunity, and muscle energy. Mild deficiency is very common and easy to correct under doctor advice.",
+      "plain_bn": "হাড়, মাংসপেশি ও রোগপ্রতিরোধ ক্ষমতার জন্য জরুরি। বাংলাদেশে এটির ঘাটতি খুবই সাধারণ এবং ডাক্তারের পরামর্শে সহজেই পূরণ করা যায়।"
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from app.config import get_cors_origins, get_provider_chain, get_uploads_dir
+from app.db import get_conn
+from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms
+from app.services.kb_manager import KBManager
+from app.services.knowledge_graph import ClinicalKnowledgeGraph
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    conn = get_conn()
+    try:
+        KBManager().seed_clinical_kb(conn)
+        ClinicalKnowledgeGraph().sync_from_seed(conn)
+    finally:
+        conn.close()
+    yield
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="MedTrust RAG — Non-Linear Hybrid Clinical Companion API",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=get_cors_origins(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    def health():
+        providers = [p["name"] for p in get_provider_chain()]
+        return {
+            "status": "ok",
+            "service": "medtrust-rag",
+            "llm_providers": providers,
+            "ai_ready": bool(providers),
+        }
+
+    @app.get("/api/files/{filename}")
+    def serve_uploaded_file(filename: str):
+        # Strictly prevent path traversal, drive-letter escape (e.g. C:foo), and null-byte injection
+        if any(bad in filename for bad in ("/", "\\", "..", ":", "\x00")) or not filename.strip():
+            raise HTTPException(status_code=400, detail="Invalid filename")
+        uploads_root = get_uploads_dir().resolve()
+        target = (uploads_root / filename).resolve()
+        if not target.is_relative_to(uploads_root):
+            raise HTTPException(status_code=400, detail="Invalid filename")
+        if not target.exists() or not target.is_file():
+            raise HTTPException(status_code=404, detail="File not found")
+        ext = target.suffix.lower()
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+            headers["Content-Disposition"] = f'attachment; filename="{target.name}"'
+        return FileResponse(target, headers=headers)
+
+    for router in (
+        patients.router,
+        prescriptions.router,
+        schedule.router,
+        labs.router,
+        audit.router,
+        symptoms.router,
+        reports.router,
+        chat.router,
+        compare.router,
+        kb.router,
+        settings.router,
+    ):
+        app.include_router(router, prefix="/api")
+
+    return app
+
+
+app = create_app()

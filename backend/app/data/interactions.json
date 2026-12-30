@@ -1,0 +1,242 @@
+{
+  "metadata": {
+    "pack_id": "medtrust-clinical-interactions-v1",
+    "source": "Curated Clinical Interaction Reference (BNF / FDA Drug Safety / Clinical Pharmacology)"
+  },
+  "drug_drug": [
+    {
+      "id": "ddi-ppi-clopidogrel",
+      "a_type": "generic", "a_value": "Omeprazole",
+      "b_type": "generic", "b_value": "Clopidogrel",
+      "severity": "major",
+      "title": "Omeprazole reduces Clopidogrel antiplatelet effectiveness",
+      "mechanism": "Omeprazole strongly inhibits CYP2C19, preventing conversion of Clopidogrel into its active blood-thinning metabolite.",
+      "recommendation": "Do not stop Clopidogrel on your own. Ask your cardiologist or physician whether switching the gastric medicine to Pantoprazole or Famotidine is safer.",
+      "doctor_question": "I am taking both Omeprazole and Clopidogrel—could Omeprazole weaken Clopidogrel, and would Pantoprazole be a safer gastric alternative?",
+      "citation": "FDA Drug Safety Communication / BNF Clopidogrel-Omeprazole CYP2C19 Interaction"
+    },
+    {
+      "id": "ddi-esomeprazole-clopidogrel",
+      "a_type": "generic", "a_value": "Esomeprazole",
+      "b_type": "generic", "b_value": "Clopidogrel",
+      "severity": "major",
+      "title": "Esomeprazole can reduce Clopidogrel activation",
+      "mechanism": "Esomeprazole inhibits CYP2C19 and can reduce the antiplatelet efficacy of Clopidogrel.",
+      "recommendation": "Do not stop either drug yourself. Discuss with your doctor whether Pantoprazole or an H2 blocker is preferred.",
+      "doctor_question": "Should we switch Esomeprazole to Pantoprazole while I am on Clopidogrel?",
+      "citation": "FDA Label / BNF Antiplatelet-PPI Guidance"
+    },
+    {
+      "id": "ddi-nsaid-anticoagulant",
+      "a_type": "class", "a_value": "NSAID",
+      "b_type": "class", "b_value": "Anticoagulant",
+      "severity": "major",
+      "title": "High Gastrointestinal Bleeding Risk (NSAID + Anticoagulant)",
+      "mechanism": "NSAIDs irritate the gastric lining and impair platelet function, sharply multiplying internal bleeding risk when combined with anticoagulants like Warfarin.",
+      "recommendation": "Avoid combining over-the-counter painkillers with Warfarin. Ask your physician about safer pain relief options.",
+      "doctor_question": "Is this NSAID safe alongside my blood thinner, or is there a lower-bleeding-risk pain reliever?",
+      "citation": "BNF Warfarin-NSAID Major Bleeding Warning"
+    },
+    {
+      "id": "ddi-antiplatelet-anticoagulant",
+      "a_type": "class", "a_value": "Antiplatelet",
+      "b_type": "class", "b_value": "Anticoagulant",
+      "severity": "major",
+      "title": "Major Bleeding Risk (Antiplatelet + Anticoagulant)",
+      "mechanism": "Combining Aspirin or Clopidogrel with Warfarin significantly increases major gastrointestinal and intracranial bleeding risk unless specifically dual-prescribed by a cardiologist.",
+      "recommendation": "Do not stop either blood thinner on your own. Confirm with your cardiologist whether dual antithrombotic therapy is intentionally indicated and whether INR/gastroprotection is needed.",
+      "doctor_question": "I am listed on both an antiplatelet (Aspirin/Clopidogrel) and Warfarin—is combining both currently intended, and do I need extra INR monitoring?",
+      "citation": "ACC/AHA & BNF Anticoagulant-Antiplatelet Major Bleeding Guidance"
+    },
+    {
+      "id": "ddi-nsaid-antiplatelet",
+      "a_type": "class", "a_value": "NSAID",
+      "b_type": "class", "b_value": "Antiplatelet",
+      "severity": "major",
+      "title": "Increased Stomach Bleeding Risk (NSAID + Antiplatelet)",
+      "mechanism": "Combining an NSAID (like Diclofenac, Ketorolac, Naproxen, Ibuprofen) with Aspirin or Clopidogrel increases GI ulcer and bleeding risk and may blunt Aspirin's heart protection.",
+      "recommendation": "Ask your doctor whether the NSAID is strictly necessary and whether gastroprotection is appropriate.",
+      "doctor_question": "Can I safely take this NSAID while on Aspirin/Clopidogrel, or is there a safer pain alternative?",
+      "citation": "ACC/AHA & BNF Antiplatelet-NSAID Guidance"
+    },
+    {
+      "id": "ddi-nsaid-arb-ace",
+      "a_type": "class", "a_value": "NSAID",
+      "b_type": "class", "b_value": "ARB",
+      "severity": "major",
+      "title": "Kidney Stress & Reduced BP Control (NSAID + ARB)",
+      "mechanism": "NSAIDs constrict renal afferent arterioles while ARBs dilate efferent arterioles—together they can acutely drop kidney filtration and raise blood pressure.",
+      "recommendation": "Do not stop your blood pressure medicine. Ask your doctor before continuing any NSAID painkiller, especially if kidney function is reduced.",
+      "doctor_question": "Given my ARB blood pressure medicine, is taking this NSAID safe for my kidneys?",
+      "citation": "KDIGO / BNF Triple-Whammy & NSAID-ARB Nephrotoxicity Guidance"
+    },
+    {
+      "id": "ddi-nsaid-acei",
+      "a_type": "class", "a_value": "NSAID",
+      "b_type": "class", "b_value": "ACE Inhibitor",
+      "severity": "major",
+      "title": "Kidney Stress & Reduced BP Control (NSAID + ACE Inhibitor)",
+      "mechanism": "NSAIDs combined with ACE Inhibitors reduce renal perfusion and blunt antihypertensive effect.",
+      "recommendation": "Consult your doctor for a kidney-safe pain alternative rather than taking NSAIDs continuously.",
+      "doctor_question": "Is this NSAID safe with my ACE inhibitor blood pressure medicine?",
+      "citation": "KDIGO / BNF NSAID-ACEi Interaction"
+    },
+    {
+      "id": "ddi-arb-spironolactone",
+      "a_type": "class", "a_value": "ARB",
+      "b_type": "class", "b_value": "Potassium-Sparing Diuretic",
+      "severity": "major",
+      "title": "Elevated Potassium (Hyperkalemia) Risk",
+      "mechanism": "Both ARBs and Spironolactone reduce renal potassium excretion, risking dangerously high serum potassium.",
+      "recommendation": "Requires periodic serum potassium and creatinine monitoring ordered by your doctor.",
+      "doctor_question": "Should we monitor my serum potassium closely while taking both my ARB and Spironolactone?",
+      "citation": "BNF Hyperkalemia Interaction Warning"
+    },
+    {
+      "id": "ddi-acei-arb",
+      "a_type": "class", "a_value": "ACE Inhibitor",
+      "b_type": "class", "b_value": "ARB",
+      "severity": "major",
+      "title": "Dual RAAS Blockade (ACE Inhibitor + ARB)",
+      "mechanism": "Combining an ACE inhibitor with an ARB increases risks of hypotension, hyperkalemia, and acute kidney injury without added benefit.",
+      "recommendation": "Confirm immediately with your prescribing doctor whether both blood pressure medicines are meant to be taken together.",
+      "doctor_question": "Both an ACE inhibitor and an ARB appear on my prescriptions—should I be on only one of them?",
+      "citation": "ESC / ACC Hypertension Guidelines — Dual RAAS Blockade"
+    },
+    {
+      "id": "ddi-macrolide-statin",
+      "a_type": "generic", "a_value": "Clarithromycin",
+      "b_type": "generic", "b_value": "Atorvastatin",
+      "severity": "major",
+      "title": "Muscle Toxicity Risk (Clarithromycin + Atorvastatin)",
+      "mechanism": "Clarithromycin strongly inhibits CYP3A4, raising Atorvastatin blood levels and increasing risk of myopathy/rhabdomyolysis.",
+      "recommendation": "Ask your doctor if the statin should be temporarily adjusted or an alternative antibiotic used.",
+      "doctor_question": "While on Clarithromycin, should my Atorvastatin dose be adjusted or held temporarily?",
+      "citation": "FDA / BNF CYP3A4 Statin-Macrolide Interaction"
+    },
+    {
+      "id": "ddi-macrolide-domperidone",
+      "a_type": "class", "a_value": "Macrolide",
+      "b_type": "generic", "b_value": "Domperidone",
+      "severity": "major",
+      "title": "Heart Rhythm (QT Prolongation) Risk",
+      "mechanism": "Combining Domperidone with Macrolide antibiotics (Azithromycin/Clarithromycin) can prolong the cardiac QT interval.",
+      "recommendation": "Verify with your doctor whether Domperidone should be avoided during the antibiotic course.",
+      "doctor_question": "Is it safe to take Domperidone during my macrolide antibiotic course?",
+      "citation": "MHRA / BNF Domperidone QT-Prolongation Safety Alert"
+    },
+    {
+      "id": "ddi-fq-calcium-iron",
+      "a_type": "class", "a_value": "Fluoroquinolone",
+      "b_type": "class", "b_value": "Mineral Supplement",
+      "severity": "moderate",
+      "title": "Reduced Antibiotic Absorption (Fluoroquinolone + Calcium)",
+      "mechanism": "Calcium binds Ciprofloxacin/Levofloxacin in the gut (chelation), cutting antibiotic absorption by over 50%.",
+      "recommendation": "Separate doses by at least 2 hours before or 4–6 hours after Calcium.",
+      "doctor_question": "Should I separate my antibiotic and calcium supplement by at least 2–4 hours?",
+      "citation": "BNF Fluoroquinolone Chelation Guidance"
+    },
+    {
+      "id": "ddi-fq-iron",
+      "a_type": "class", "a_value": "Fluoroquinolone",
+      "b_type": "class", "b_value": "Iron Supplement",
+      "severity": "moderate",
+      "title": "Reduced Antibiotic Absorption (Fluoroquinolone + Iron)",
+      "mechanism": "Iron chelates Fluoroquinolone antibiotics in the GI tract, significantly lowering antibiotic levels.",
+      "recommendation": "Separate Iron and Ciprofloxacin/Levofloxacin by at least 2 hours before or 4 hours after.",
+      "doctor_question": "How many hours apart should I space my iron tablet and antibiotic?",
+      "citation": "BNF Fluoroquinolone-Iron Chelation Guidance"
+    },
+    {
+      "id": "ddi-iron-calcium",
+      "a_type": "class", "a_value": "Iron Supplement",
+      "b_type": "class", "b_value": "Mineral Supplement",
+      "severity": "moderate",
+      "title": "Calcium Blocks Iron Absorption",
+      "mechanism": "Calcium competes with Iron uptake in the intestine, reducing iron therapy effectiveness.",
+      "recommendation": "Space Iron and Calcium at least 2–3 hours apart in your daily schedule.",
+      "doctor_question": "Is taking Iron and Calcium in separate meal slots best for absorption?",
+      "citation": "WHO / Clinical Nutrition Iron-Calcium Absorption Rule"
+    },
+    {
+      "id": "ddi-levothyroxine-calcium-iron",
+      "a_type": "generic", "a_value": "Levothyroxine",
+      "b_type": "class", "b_value": "Mineral Supplement",
+      "severity": "moderate",
+      "title": "Calcium Reduces Thyroid Medicine Absorption",
+      "mechanism": "Calcium carbonate binds Levothyroxine in the gut and lowers thyroid hormone absorption.",
+      "recommendation": "Take Levothyroxine first thing on an empty stomach and wait at least 4 hours before Calcium or Iron.",
+      "doctor_question": "Should I keep a 4-hour gap between Levothyroxine and Calcium/Iron?",
+      "citation": "ATA Thyroid Hormone Replacement Guidelines"
+    },
+    {
+      "id": "ddi-steroid-nsaid",
+      "a_type": "class", "a_value": "Corticosteroid",
+      "b_type": "class", "b_value": "NSAID",
+      "severity": "moderate",
+      "title": "Additive Stomach Ulcer Risk (Steroid + NSAID)",
+      "mechanism": "Oral steroids like Prednisolone combined with NSAIDs increase risk of gastric irritation and ulcer bleeding.",
+      "recommendation": "Confirm with your doctor if gastroprotection (such as a PPI) is advised.",
+      "doctor_question": "Do I need stomach protection while taking both Prednisolone and an NSAID?",
+      "citation": "BNF Corticosteroid-NSAID Interaction"
+    }
+  ],
+  "drug_food": [
+    {
+      "id": "df-statin-grapefruit",
+      "target_type": "generic", "target_value": "Atorvastatin",
+      "food_factor": "Grapefruit / Pomelo (জাম্বুরা)",
+      "severity": "moderate",
+      "guidance": "Avoid large quantities of grapefruit/pomelo juice, which slows Atorvastatin breakdown and increases muscle side-effect risk.",
+      "citation": "FDA Statin-Grapefruit Guidance"
+    },
+    {
+      "id": "df-warfarin-vitk",
+      "target_type": "generic", "target_value": "Warfarin",
+      "food_factor": "Sudden changes in leafy greens (পালংশাক/লালশাক/Vitamin K)",
+      "severity": "major",
+      "guidance": "Keep dark leafy green vegetable intake steady day-to-day rather than bingeing or abruptly cutting them out, as Vitamin K changes Warfarin's INR effect.",
+      "citation": "AHA / BNF Warfarin Diet Consistency Guidance"
+    },
+    {
+      "id": "df-fq-dairy",
+      "target_type": "class", "target_value": "Fluoroquinolone",
+      "food_factor": "Milk, yogurt, calcium-fortified drinks (দুধ/দই)",
+      "severity": "moderate",
+      "guidance": "Avoid taking Ciprofloxacin/Levofloxacin directly with milk or yogurt; keep at least a 2-hour gap so the antibiotic absorbs fully.",
+      "citation": "BNF Ciprofloxacin Food Interaction"
+    },
+    {
+      "id": "df-iron-tea-coffee",
+      "target_type": "class", "target_value": "Iron Supplement",
+      "food_factor": "Tea, coffee, milk (চা/কফি/দুধ)",
+      "severity": "moderate",
+      "guidance": "Tannins in tea/coffee and calcium in milk sharply lower iron absorption. Keep 1–2 hours gap; pairing with lemon/Vitamin C improves uptake.",
+      "citation": "WHO Iron Supplementation Guidance"
+    },
+    {
+      "id": "df-metronidazole-alcohol",
+      "target_type": "generic", "target_value": "Metronidazole",
+      "food_factor": "Alcohol",
+      "severity": "major",
+      "guidance": "Strictly avoid alcohol during treatment and for 48 hours after finishing Metronidazole to prevent severe nausea/flushing reactions.",
+      "citation": "BNF Metronidazole Disulfiram-Like Reaction Warning"
+    },
+    {
+      "id": "df-metformin-meal",
+      "target_type": "generic", "target_value": "Metformin",
+      "food_factor": "Take with meals",
+      "severity": "minor",
+      "guidance": "Take Metformin with or right after a meal to minimize stomach upset, bloating, or nausea.",
+      "citation": "ADA / BNF Metformin Administration Guidance"
+    },
+    {
+      "id": "df-levothyroxine-coffee",
+      "target_type": "generic", "target_value": "Levothyroxine",
+      "food_factor": "Breakfast, tea, coffee, soy",
+      "severity": "moderate",
+      "guidance": "Take with plain water 30–60 minutes before breakfast, tea, or coffee for stable thyroid hormone absorption.",
+      "citation": "ATA Levothyroxine Administration Guidelines"
+    }
+  ]
+}

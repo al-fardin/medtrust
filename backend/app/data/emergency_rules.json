@@ -1,0 +1,22 @@
+{
+  "metadata": {
+    "pack_id": "medtrust-emergency-rules-v1",
+    "source": "AHA / WHO Acute Clinical Triage Red Flags"
+  },
+  "symptom_phrases": [
+    {"id": "emg-chest", "keywords": ["chest pain", "chest pressure", "chest tightness", "বুকে ব্যথা", "বুকে চাপ", "buke betha"], "condition": "Possible Acute Cardiac / Pulmonary Emergency", "action": "Seek immediate emergency medical care or call local emergency services right away."},
+    {"id": "emg-breathing", "keywords": ["can't breathe", "cannot breathe", "shortness of breath", "difficulty breathing", "severe shortness of breath", "শ্বাসকষ্ট", "শ্বাস নিতে পারছি না", "shashkoshto"], "condition": "Severe Breathing Distress", "action": "Go to the nearest Emergency Department immediately."},
+    {"id": "emg-stroke", "keywords": ["face drooping", "slurred speech", "sudden weakness on one side", "মুখ বেঁকে", "কথা জড়িয়ে", "এক পাশ অবশ"], "condition": "Possible Stroke Warning Signs (FAST)", "action": "Every minute matters—go to an emergency stroke-ready hospital immediately."},
+    {"id": "emg-anaphylaxis", "keywords": ["throat swelling", "lip swelling", "tongue swelling", "severe allergic", "গলা ফুলে", "ঠোঁট ফুলে"], "condition": "Possible Severe Allergic Reaction (Anaphylaxis)", "action": "Seek emergency medical care immediately."},
+    {"id": "emg-bleeding", "keywords": ["vomiting blood", "black tarry stool", "রক্ত বমি", "কালো আলকাতরার মতো পায়খানা", "coughing up blood"], "condition": "Possible Acute Internal Bleeding", "action": "Go to the nearest Emergency Department immediately."},
+    {"id": "emg-unconscious", "keywords": ["passed out", "unconscious", "seizure", "ফিট হয়ে", "অজ্ঞান", "খিঁচুনি"], "condition": "Loss of Consciousness / Seizure", "action": "Call emergency help and seek immediate hospital evaluation."}
+  ],
+  "vital_thresholds": [
+    {"field": "bp_sys", "operator": ">=", "value": 180, "label": "Hypertensive Crisis (Systolic BP ≥ 180 mmHg)"},
+    {"field": "bp_dia", "operator": ">=", "value": 120, "label": "Hypertensive Crisis (Diastolic BP ≥ 120 mmHg)"},
+    {"field": "fasting_glucose", "operator": "<=", "value": 55, "label": "Severe Hypoglycemia (Blood Glucose ≤ 55 mg/dL)"},
+    {"field": "fasting_glucose", "operator": ">=", "value": 400, "label": "Severe Hyperglycemia (Blood Glucose ≥ 400 mg/dL)"},
+    {"field": "pp_glucose", "operator": ">=", "value": 400, "label": "Severe Hyperglycemia (Blood Glucose ≥ 400 mg/dL)"},
+    {"field": "temp_f", "operator": ">=", "value": 104.0, "label": "Dangerous High Fever (≥ 104°F)"}
+  ]
+}

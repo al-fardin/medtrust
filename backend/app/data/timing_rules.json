@@ -1,0 +1,37 @@
+{
+  "metadata": {
+    "pack_id": "medtrust-timing-rules-v1",
+    "source": "Clinical Pharmacokinetics & Peak Absorption Rules (BNF / ATA / WHO)"
+  },
+  "slots": [
+    {"id": "early_morning_empty", "label": "Early Morning (Empty Stomach)", "label_bn": "ভোরবেলা (খালি পেটে — নাস্তার ৬০ মিনিট আগে)", "time_window": "06:00 - 06:30 AM", "order": 1},
+    {"id": "pre_breakfast", "label": "Before Breakfast (30-45 min prior)", "label_bn": "নাস্তার ৩০–৪৫ মিনিট আগে", "time_window": "07:15 - 07:30 AM", "order": 2},
+    {"id": "with_breakfast", "label": "With / After Breakfast", "label_bn": "সকালের নাস্তার সাথে বা পরে", "time_window": "08:00 - 08:30 AM", "order": 3},
+    {"id": "midday_after_lunch", "label": "Midday / After Lunch", "label_bn": "দুপুরের খাবারের পর", "time_window": "01:30 - 02:30 PM", "order": 4},
+    {"id": "pre_dinner", "label": "Before Dinner (30 min prior)", "label_bn": "রাতের খাবারের ৩০ মিনিট আগে", "time_window": "08:00 - 08:30 PM", "order": 5},
+    {"id": "after_dinner_bedtime", "label": "After Dinner / Bedtime", "label_bn": "রাতের খাবারের পর / ঘুমানোর আগে", "time_window": "09:30 - 10:30 PM", "order": 6}
+  ],
+  "drug_rules": [
+    {"match_type": "generic", "match_value": "Levothyroxine", "preferred_slot": "early_morning_empty", "meal_note": "Plain water only, 60 min before breakfast/tea/coffee", "rationale": "Food, coffee, calcium, and iron dramatically lower thyroid hormone absorption.", "citation": "ATA Guidelines"},
+    {"match_type": "class", "match_value": "PPI", "preferred_slot": "pre_breakfast", "second_slot": "pre_dinner", "meal_note": "30-45 min before meal", "rationale": "PPIs bind active stomach acid pumps triggered by eating; pre-meal timing maximizes acid control.", "citation": "ACG / BNF PPI Administration"},
+    {"match_type": "class", "match_value": "Statin", "preferred_slot": "after_dinner_bedtime", "meal_note": "Evening / Bedtime (with or without food)", "rationale": "Liver cholesterol synthesis peaks overnight; evening dosing gives optimal lipid lowering.", "citation": "ACC/AHA Lipid Guideline"},
+    {"match_type": "generic", "match_value": "Montelukast", "preferred_slot": "after_dinner_bedtime", "meal_note": "Evening / Bedtime", "rationale": "Asthma/allergy mediator levels peak overnight; evening dosing improves morning airway control.", "citation": "GINA / FDA Label"},
+    {"match_type": "class", "match_value": "Antihistamine", "preferred_slot": "after_dinner_bedtime", "meal_note": "Bedtime (may cause drowsiness)", "rationale": "Reduces daytime sleepiness while covering nocturnal/morning allergy symptoms.", "citation": "BNF Antihistamine Guidance"},
+    {"match_type": "class", "match_value": "Loop Diuretic", "preferred_slot": "with_breakfast", "meal_note": "Morning after breakfast (avoid late night)", "rationale": "Prevents nighttime urination interrupting sleep.", "citation": "BNF Diuretic Timing"},
+    {"match_type": "class", "match_value": "Thiazide Diuretic", "preferred_slot": "with_breakfast", "meal_note": "Morning with breakfast", "rationale": "Avoids nocturia (waking up to urinate at night).", "citation": "BNF Diuretic Timing"},
+    {"match_type": "class", "match_value": "NSAID", "preferred_slot": "with_breakfast", "second_slot": "after_dinner_bedtime", "meal_note": "Strictly after full meal with water", "rationale": "Taking NSAIDs after food reduces direct stomach lining irritation.", "citation": "BNF NSAID Administration"},
+    {"match_type": "generic", "match_value": "Metformin", "preferred_slot": "with_breakfast", "second_slot": "after_dinner_bedtime", "meal_note": "With or immediately after meals", "rationale": "Minimizes nausea, cramping, and loose stools.", "citation": "ADA / BNF Metformin Rule"},
+    {"match_type": "class", "match_value": "Sulfonylurea", "preferred_slot": "pre_breakfast", "meal_note": "15-30 min before breakfast (never skip meal)", "rationale": "Synchronizes insulin release with breakfast glucose rise and lowers hypoglycemia risk.", "citation": "BNF Sulfonylurea Timing"},
+    {"match_type": "class", "match_value": "Iron Supplement", "preferred_slot": "midday_after_lunch", "meal_note": "Keep 2h away from Calcium, Milk, Tea, or Coffee", "rationale": "Separates iron from morning calcium/PPI/tea for maximum intestinal absorption.", "citation": "WHO Iron Absorption Rule"},
+    {"match_type": "class", "match_value": "Mineral Supplement", "preferred_slot": "with_breakfast", "second_slot": "after_dinner_bedtime", "meal_note": "With meal (Calcium Carbonate needs stomach acid)", "rationale": "Food boosts Calcium Carbonate absorption; kept away from midday Iron.", "citation": "NIH Calcium Fact Sheet"},
+    {"match_type": "generic", "match_value": "Tamsulosin", "preferred_slot": "after_dinner_bedtime", "meal_note": "30 min after dinner (same time daily)", "rationale": "Reduces risk of sudden dizziness when standing during the day.", "citation": "BNF Alpha-Blocker Guidance"}
+  ],
+  "spacing_conflicts": [
+    {"class_a": "Iron Supplement", "class_b": "Mineral Supplement", "min_gap_hours": 2, "reason": "Calcium blocks Iron absorption in the gut — spaced into separate meal slots (≥2h gap).", "citation": "WHO Nutrition"},
+    {"class_a": "Fluoroquinolone", "class_b": "Mineral Supplement", "min_gap_hours": 2, "reason": "Calcium chelates Fluoroquinolone antibiotics — spaced ≥2h apart.", "citation": "BNF"},
+    {"class_a": "Fluoroquinolone", "class_b": "Iron Supplement", "min_gap_hours": 2, "reason": "Iron chelates Fluoroquinolone antibiotics — spaced ≥2h apart.", "citation": "BNF"},
+    {"class_a": "Fluoroquinolone", "class_b": "Antacid", "min_gap_hours": 2, "reason": "Aluminium/Magnesium antacids block Fluoroquinolone uptake — spaced ≥2h apart.", "citation": "BNF"},
+    {"class_a": "Thyroid Hormone", "class_b": "Mineral Supplement", "min_gap_hours": 4, "reason": "Calcium blocks Levothyroxine absorption — kept ≥4h apart.", "citation": "ATA Guidelines"},
+    {"class_a": "Thyroid Hormone", "class_b": "Iron Supplement", "min_gap_hours": 4, "reason": "Iron blocks Levothyroxine absorption — kept ≥4h apart.", "citation": "ATA Guidelines"}
+  ]
+}
