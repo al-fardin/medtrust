@@ -254,6 +254,7 @@ export interface MedicineLookupProfile {
   unit_price_bdt: string;
   source: string;
   source_url: string;
+  corrected_from?: string;
   found: boolean;
 }
 

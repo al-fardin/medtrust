@@ -124,6 +124,21 @@ class _CompareScreenState extends State<CompareScreen> {
                 ),
             ],
           ),
+          if (med.correctedFrom.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: MedTrustColors.amber.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: MedTrustColors.amber.withValues(alpha: 0.4)),
+              ),
+              child: Text(
+                'Auto-corrected spelling: "${med.correctedFrom}" → ${med.brandName}',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFFDE68A)),
+              ),
+            ),
+          ],
           if (med.found) ...[
             const SizedBox(height: 12),
             Container(

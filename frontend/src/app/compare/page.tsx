@@ -64,6 +64,11 @@ function MedicineProfileCard({
             </span>
           )}
         </div>
+        {med.corrected_from && (
+          <div className="mt-2 inline-flex items-center rounded-xl border border-[#FBBF24]/40 bg-[#FBBF24]/15 px-2.5 py-1 text-[11px] font-semibold text-[#FDE68A]">
+            Auto-corrected spelling: &quot;{med.corrected_from}&quot; → {med.brand_name}
+          </div>
+        )}
 
         {med.found ? (
           <div className="mt-4 space-y-3 text-xs">

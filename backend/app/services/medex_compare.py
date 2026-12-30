@@ -169,7 +169,7 @@ def _brand_names_match(core_brand: str, medex_brand: str) -> bool:
         return True
     q0, m0 = q_toks[0], m_toks[0]
     if q0 != m0:
-        if len(q_toks) == 1 and len(m_toks) == 1 and len(q0) >= 5 and (m0.startswith(q0) or q0.startswith(m0)):
+        if len(q_toks) == 1 and len(m_toks) == 1 and len(q0) >= 5 and abs(len(m0) - len(q0)) <= 2 and (m0.startswith(q0) or q0.startswith(m0)):
             return True
         return False
     # Multi-word query (e.g. "Olmecar A", "Napa Extra"): every extra token MUST appear in MedEx brand
@@ -245,16 +245,232 @@ async def _lookup_medex_live(raw_query: str) -> dict[str, Any] | None:
     return None
 
 
-async def _lookup_openfda_live(raw_query: str) -> dict[str, Any] | None:
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        curr = [i]
+        for j, cb in enumerate(b, 1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _phonetic_norm(s: str) -> str:
+    """Normalize common Bangladeshi/English spelling confusions (k/c, z/s, ph/f, double letters)."""
+    t = re.sub(r"[^a-z0-9]", "", (s or "").lower())
+    t = t.replace("ph", "f").replace("ck", "c").replace("k", "c").replace("z", "s").replace("y", "i")
+    t = re.sub(r"(.)\1+", r"\1", t)
+    return t
+
+
+def _split_stem_and_modifiers(name: str) -> tuple[str, list[str]]:
+    toks = _brand_tokens(name)
+    if not toks:
+        return "", []
+    return toks[0], toks[1:]
+
+
+def _modifiers_compatible(q_mods: list[str], m_mods: list[str]) -> bool:
+    """Strictly preserve FDC/release modifiers so 'Napa' never fuzzy-matches 'Napa Extra'."""
+    q_fdc = [t for t in q_mods if t in FDC_MODIFIER_TOKENS or len(t) <= 3]
+    m_fdc = [t for t in m_mods if t in FDC_MODIFIER_TOKENS or len(t) <= 3]
+    if not q_mods and not m_mods:
+        return True
+    # Never silently drop or add FDC suffixes like A, AM, Plus, Extra, XR
+    if bool(q_fdc) != bool(m_fdc):
+        return False
+    if len(q_mods) != len(m_mods):
+        return False
+    for qm, mm in zip(q_mods, m_mods):
+        if qm == mm:
+            continue
+        # Allow 1-char typo ONLY on longer modifier words like "exra" -> "extra", "plu" -> "plus"
+        if len(qm) >= 4 and len(mm) >= 4 and _levenshtein(qm, mm) <= 1:
+            continue
+        return False
+    return True
+
+
+def is_safe_fuzzy_brand_match(query_brand: str, candidate_brand: str) -> tuple[bool, int]:
+    """Check if candidate_brand is a clinically safe 1-2 char typo match for query_brand."""
+    q_stem, q_mods = _split_stem_and_modifiers(query_brand)
+    m_stem, m_mods = _split_stem_and_modifiers(candidate_brand)
+    if not q_stem or not m_stem:
+        return False, 99
+    if not _modifiers_compatible(q_mods, m_mods):
+        return False, 99
+    if q_stem == m_stem:
+        return True, 0
+
+    pq, pm = _phonetic_norm(q_stem), _phonetic_norm(m_stem)
+    if pq and pq == pm:
+        return True, 1
+
+    # Require same first phonetic character so unrelated drugs never collide
+    if not pq or not pm or pq[0] != pm[0]:
+        return False, 99
+
+    dist = min(_levenshtein(q_stem, m_stem), _levenshtein(pq, pm))
+    stem_len = min(len(q_stem), len(m_stem))
+    max_allowed = 0 if stem_len < 4 else (1 if stem_len <= 5 else 2)
+    if dist <= max_allowed:
+        return True, dist
+    return False, dist
+
+
+def _attach_correction(hit: dict[str, Any], original_core: str) -> dict[str, Any]:
+    out = dict(hit)
+    bn = (out.get("brand_name") or "").strip()
+    if original_core and bn and _brand_tokens(original_core) != _brand_tokens(bn):
+        out["corrected_from"] = original_core
+    else:
+        out.setdefault("corrected_from", "")
+    return out
+
+
+async def _lookup_medex_fuzzy_live(raw_query: str) -> dict[str, Any] | None:
+    """Tier 3: MedEx live prefix-stem search + Levenshtein/phonetic matching for misspelled brands."""
+    core_brand = _extract_brand_core_query(raw_query)
+    q_stem, q_mods = _split_stem_and_modifiers(core_brand)
+    if len(q_stem) < 4:
+        return None
+    desired_nums = extract_strength_numbers(raw_query)
+
+    # Generate smart MedEx prefix stems (e.g. "Olmevs" -> "olmev", "olme"; "Seklo" -> "secl")
+    alt_phonetic = q_stem.replace("k", "c").replace("z", "s").replace("ph", "f")
+    search_terms: list[str] = []
+    for candidate_term in (
+        f"{alt_phonetic} {' '.join(q_mods)}".strip() if alt_phonetic != q_stem else "",
+        q_stem[:5] if len(q_stem) >= 5 else "",
+        q_stem[:4],
+        alt_phonetic[:4] if alt_phonetic != q_stem else "",
+    ):
+        if candidate_term and candidate_term.lower() != core_brand.lower() and candidate_term not in search_terms:
+            search_terms.append(candidate_term)
+
+    try:
+        async with httpx.AsyncClient(headers=MEDEX_HEADERS, follow_redirects=True, timeout=8.0) as client:
+            candidate_urls: list[tuple[int, int, str]] = []
+            seen_urls: set[str] = set()
+            for term in search_terms[:3]:
+                r = await client.get(f"https://medex.com.bd/search?search={quote_plus(term)}")
+                if r.status_code != 200:
+                    continue
+                links = list(dict.fromkeys(re.findall(r"https://medex\.com\.bd/brands/\d+/[a-zA-Z0-9\-_]+", r.text)))
+                for u in links:
+                    if u in seen_urls:
+                        continue
+                    seen_urls.add(u)
+                    slug = u.rsplit("/", 1)[-1].lower()
+                    # Strip strength & dosage form suffix from MedEx slug to extract candidate brand name
+                    slug_brand = re.split(r"-\d", slug, maxsplit=1)[0].replace("-", " ").strip()
+                    ok, dist = is_safe_fuzzy_brand_match(core_brand, slug_brand)
+                    if ok:
+                        slug_nums = extract_strength_numbers(slug.replace("-", " "))
+                        str_hit = 0 if (desired_nums and any(n in slug_nums for n in desired_nums)) else 1
+                        candidate_urls.append((dist, str_hit, u))
+
+            candidate_urls.sort(key=lambda x: (x[0], x[1]))
+            best_parsed: dict[str, Any] | None = None
+            for _dist, _sh, url in candidate_urls[:4]:
+                r2 = await client.get(url)
+                if r2.status_code != 200:
+                    continue
+                parsed = parse_medex_brand_html(r2.text, str(r2.url))
+                if not parsed["found"]:
+                    continue
+                ok, _ = is_safe_fuzzy_brand_match(core_brand, parsed["brand_name"])
+                if not ok:
+                    continue
+                if best_parsed is None:
+                    best_parsed = parsed
+                if desired_nums:
+                    if extract_strength_numbers(parsed["strength"]) == desired_nums:
+                        best_parsed = parsed
+                        break
+                else:
+                    break
+            if best_parsed and best_parsed["found"]:
+                return _attach_correction(best_parsed, core_brand)
+    except Exception:
+        return None
+    return None
+
+
+def _fuzzy_match_formulary_brand(raw_query: str) -> tuple[str | None, dict[str, Any] | None]:
+    """Tier 2: Match against 124+ curated brands & aliases allowing 1-2 char typos while locking FDC suffixes."""
+    core_brand = _extract_brand_core_query(raw_query)
+    if not core_brand:
+        return None, None
+    resolver = FormularyResolver()
+    best_name: str | None = None
+    best_dist = 99
+    for entry in resolver.entries:
+        candidates = [entry.get("brand", "")] + list(entry.get("aliases") or [])
+        for cname in candidates:
+            if not cname:
+                continue
+            ok, dist = is_safe_fuzzy_brand_match(core_brand, cname)
+            if ok and dist < best_dist:
+                best_dist = dist
+                best_name = cname
+    if not best_name:
+        return None, None
+
+    user_nums = extract_strength_numbers(raw_query)
+    strength_suffix = "/".join(str(int(n) if n.is_integer() else n) for n in user_nums)
+    corrected_query = f"{best_name} {strength_suffix}".strip()
+    local_hit = _lookup_local_formulary(corrected_query)
+    if local_hit:
+        local_hit = _attach_correction(local_hit, core_brand)
+    return corrected_query, local_hit
+
+
+async def _lookup_rxnorm_spelling(raw_query: str) -> str | None:
+    """Tier 5: Free NIH RxNorm spelling suggestion API for misspelled international brands/generics."""
+    core_brand = _extract_brand_core_query(raw_query)
+    if len(core_brand) < 4:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await client.get(
+                "https://rxnav.nlm.nih.gov/REST/spellingsuggestions.json",
+                params={"name": core_brand},
+            )
+            if r.status_code != 200:
+                return None
+            data = r.json()
+            sugg_list = ((data.get("suggestionGroup") or {}).get("suggestionList") or {}).get("suggestion") or []
+            for s in sugg_list[:5]:
+                ok, _ = is_safe_fuzzy_brand_match(core_brand, str(s))
+                if ok:
+                    return str(s)
+    except Exception:
+        return None
+    return None
+
+
+async def _lookup_openfda_live(raw_query: str, fuzzy: bool = False) -> dict[str, Any] | None:
     core_brand = _extract_brand_core_query(raw_query)
     if not core_brand:
         return None
-    cache_key = f"openfda:{core_brand.lower()}"
+    cache_key = f"openfda:{'f:' if fuzzy else ''}{core_brand.lower()}"
     now = time.time()
     if cache_key in _CACHE and now - _CACHE[cache_key][0] < _CACHE_TTL_SEC:
         return _CACHE[cache_key][1]
 
-    url = f'https://api.fda.gov/drug/label.json?search=openfda.brand_name:"{quote_plus(core_brand)}"&limit=1'
+    if fuzzy:
+        first_word = _brand_tokens(core_brand)[0] if _brand_tokens(core_brand) else core_brand
+        url = f"https://api.fda.gov/drug/label.json?search=openfda.brand_name:{quote_plus(first_word)}~2&limit=5"
+    else:
+        url = f'https://api.fda.gov/drug/label.json?search=openfda.brand_name:"{quote_plus(core_brand)}"&limit=1'
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
             r = await client.get(url)
@@ -262,32 +478,36 @@ async def _lookup_openfda_live(raw_query: str) -> dict[str, Any] | None:
                 return None
             data = r.json()
             results = data.get("results") or []
-            if not results:
-                return None
-            ofda = results[0].get("openfda") or {}
-            brand = (ofda.get("brand_name") or [core_brand])[0]
-            generics = ofda.get("generic_name") or ofda.get("substance_name") or []
-            generic_raw = " + ".join(generics[:3]) if generics else ""
-            if not generic_raw:
-                return None
-            mfg = (ofda.get("manufacturer_name") or [""])[0]
-            route = (ofda.get("route") or [""])[0]
-            res = {
-                "brand_name": brand,
-                "dosage_form": route.title() if route else "",
-                "generic_raw": generic_raw,
-                "normalized_ingredients": split_generic_ingredients(generic_raw),
-                "strength": " ".join(str(x) for x in extract_strength_numbers(raw_query)) or "",
-                "manufacturer": mfg,
-                "unit_price_bdt": "",
-                "source": "OpenFDA Official Drug Database",
-                "source_url": "https://open.fda.gov/apis/drug/label/",
-                "found": True,
-            }
-            _CACHE[cache_key] = (now, res)
-            return res
+            for item in results:
+                ofda = item.get("openfda") or {}
+                brand = (ofda.get("brand_name") or [core_brand])[0]
+                if fuzzy:
+                    ok, _ = is_safe_fuzzy_brand_match(core_brand, brand)
+                    if not ok:
+                        continue
+                generics = ofda.get("generic_name") or ofda.get("substance_name") or []
+                generic_raw = " + ".join(generics[:3]) if generics else ""
+                if not generic_raw:
+                    continue
+                mfg = (ofda.get("manufacturer_name") or [""])[0]
+                route = (ofda.get("route") or [""])[0]
+                res = _attach_correction({
+                    "brand_name": brand,
+                    "dosage_form": route.title() if route else "",
+                    "generic_raw": generic_raw,
+                    "normalized_ingredients": split_generic_ingredients(generic_raw),
+                    "strength": " ".join(str(x) for x in extract_strength_numbers(raw_query)) or "",
+                    "manufacturer": mfg,
+                    "unit_price_bdt": "",
+                    "source": "OpenFDA Official Drug Database",
+                    "source_url": "https://open.fda.gov/apis/drug/label/",
+                    "found": True,
+                }, core_brand)
+                _CACHE[cache_key] = (now, res)
+                return res
     except Exception:
         return None
+    return None
 
 
 def _lookup_local_formulary(raw_query: str) -> dict[str, Any] | None:
@@ -319,25 +539,26 @@ def _lookup_local_formulary(raw_query: str) -> dict[str, Any] | None:
 
 
 def _lookup_openai_fallback(conn: sqlite3.Connection | None, raw_query: str) -> dict[str, Any] | None:
-    if conn is None:
-        return None
     svc = OpenAIService(conn)
     if not svc.is_configured():
         return None
+    core_brand = _extract_brand_core_query(raw_query)
     parsed = svc.chat_json(
         system_prompt=(
-            "You are a clinical pharmacology assistant. Identify the active generic ingredient(s), typical strength, "
-            "and dosage form of the requested medicine brand name (Bangladeshi or international). "
+            "You are a clinical pharmacology assistant specializing in Bangladeshi and international medicine brands. "
+            "Users often make 1-2 character spelling typos (e.g. 'Seklo' -> 'Seclo', 'Bizaran' -> 'Bizoran', 'Losactil' -> 'Losectil'). "
+            "Identify the corrected official brand name (STRICTLY preserving any FDC/release modifier like Plus, Extra, A, AM, XR, SR — never drop or add one!) "
+            "and its exact active generic ingredient(s), typical strength, and dosage form. "
             "If you are NOT genuinely confident about the brand's exact composition, return {\"found\": false}. "
             "Return JSON: {\"found\": bool, \"brand_name\": str, \"generic_raw\": str, \"strength\": str, \"dosage_form\": str, \"manufacturer\": str}."
         ),
-        user_prompt=f"Medicine query: {raw_query}",
+        user_prompt=f"Medicine query (may contain 1-2 spelling typos): {raw_query}",
         model_role="chat",
         temperature=0.0,
     )
     if not parsed or not parsed.get("found") or not parsed.get("generic_raw"):
         return None
-    return {
+    return _attach_correction({
         "brand_name": str(parsed.get("brand_name") or raw_query.strip()),
         "dosage_form": str(parsed.get("dosage_form") or ""),
         "generic_raw": str(parsed["generic_raw"]),
@@ -345,36 +566,79 @@ def _lookup_openai_fallback(conn: sqlite3.Connection | None, raw_query: str) -> 
         "strength": str(parsed.get("strength") or ""),
         "manufacturer": str(parsed.get("manufacturer") or ""),
         "unit_price_bdt": "",
-        "source": "AI-Assisted Lookup (Verify on Medicine Strip)",
+        "source": f"AI-Assisted Lookup ({(svc.last_provider or 'AI').upper()} — Verify Strip)",
         "source_url": "",
         "found": True,
-    }
+    }, core_brand)
 
 
-async def resolve_medicine_3tier(raw_query: str, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+async def resolve_medicine_6tier(raw_query: str, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """6-Tier Typo-Tolerant Medicine Resolver:
+    1. Live MedEx Bangladesh (Exact)
+    2. Fuzzy Curated Formulary (124+ BD/Intl brands & FDCs -> upgrades to Live MedEx when corrected!)
+    3. Live MedEx Bangladesh Fuzzy Prefix-Stem Catalog Match
+    4. OpenFDA Official Database (Exact + Fuzzy ~2)
+    5. NIH RxNorm Spelling Suggestions -> re-verify on MedEx / OpenFDA
+    6. Multi-Provider Clinical AI (OpenAI -> Gemini -> Groq -> Grok) -> cross-verify on MedEx Live!
+    """
     q = (raw_query or "").strip()
     if not q:
-        return {"brand_name": "", "found": False, "normalized_ingredients": [], "source": "Empty"}
+        return {"brand_name": "", "found": False, "normalized_ingredients": [], "source": "Empty", "corrected_from": ""}
+    core_orig = _extract_brand_core_query(q)
+    user_nums = extract_strength_numbers(q)
+    strength_suffix = "/".join(str(int(n) if n.is_integer() else n) for n in user_nums)
 
-    # Tier 1: Live MedEx Bangladesh
+    # Tier 1: Exact Live MedEx Bangladesh
     medex_hit = await _lookup_medex_live(q)
     if medex_hit and medex_hit.get("found"):
-        return medex_hit
+        return _attach_correction(medex_hit, core_orig)
 
-    # Tier 2: Curated Local Formulary (124+ BD/Intl brands & FDCs)
-    local_hit = _lookup_local_formulary(q)
+    # Tier 2: Exact or Fuzzy Curated Formulary (124+ BD/Intl brands & FDCs)
+    corrected_q, local_hit = _fuzzy_match_formulary_brand(q)
+    if corrected_q and corrected_q.lower() != q.lower():
+        # Typo fixed via curated formulary -> re-fetch Live MedEx so we get real BDT price & manufacturer!
+        upgraded_medex = await _lookup_medex_live(corrected_q)
+        if upgraded_medex and upgraded_medex.get("found"):
+            return _attach_correction(upgraded_medex, core_orig)
     if local_hit and local_hit.get("found"):
-        return local_hit
+        return _attach_correction(local_hit, core_orig)
 
-    # Tier 3a: OpenFDA Official International Database
-    fda_hit = await _lookup_openfda_live(q)
+    # Tier 3: Live MedEx Fuzzy Prefix-Stem Catalog Match (for misspelled BD brands outside curated list)
+    medex_fuzzy = await _lookup_medex_fuzzy_live(q)
+    if medex_fuzzy and medex_fuzzy.get("found"):
+        return _attach_correction(medex_fuzzy, core_orig)
+
+    # Tier 4: OpenFDA Official International Database (Exact -> Fuzzy ~2)
+    fda_hit = await _lookup_openfda_live(q, fuzzy=False)
     if fda_hit and fda_hit.get("found"):
-        return fda_hit
+        return _attach_correction(fda_hit, core_orig)
+    fda_fuzzy = await _lookup_openfda_live(q, fuzzy=True)
+    if fda_fuzzy and fda_fuzzy.get("found"):
+        return _attach_correction(fda_fuzzy, core_orig)
 
-    # Tier 3b: OpenAI Clinical Fallback (explicitly tagged as AI-assisted)
+    # Tier 5: NIH RxNorm Spelling Suggestions -> re-verify on MedEx / OpenFDA
+    rx_sugg = await _lookup_rxnorm_spelling(q)
+    if rx_sugg:
+        sugg_q = f"{rx_sugg} {strength_suffix}".strip()
+        for hit in (
+            await _lookup_medex_live(sugg_q),
+            _lookup_local_formulary(sugg_q),
+            await _lookup_openfda_live(sugg_q, fuzzy=False),
+        ):
+            if hit and hit.get("found"):
+                return _attach_correction(hit, core_orig)
+
+    # Tier 6: Multi-Provider Clinical AI Typo & Composition Resolver (OpenAI -> Gemini -> Groq -> Grok)
     ai_hit = _lookup_openai_fallback(conn, q)
     if ai_hit and ai_hit.get("found"):
-        return ai_hit
+        # Cross-verify AI's corrected brand live on MedEx Bangladesh whenever possible!
+        ai_brand = _extract_brand_core_query(ai_hit.get("brand_name") or "")
+        ok_ai, _ = is_safe_fuzzy_brand_match(core_orig, ai_brand)
+        if ai_brand and ok_ai:
+            verified_medex = await _lookup_medex_live(f"{ai_brand} {strength_suffix}".strip())
+            if verified_medex and verified_medex.get("found"):
+                return _attach_correction(verified_medex, core_orig)
+        return _attach_correction(ai_hit, core_orig)
 
     return {
         "brand_name": q,
@@ -384,10 +648,15 @@ async def resolve_medicine_3tier(raw_query: str, conn: sqlite3.Connection | None
         "strength": "",
         "manufacturer": "",
         "unit_price_bdt": "",
-        "source": "Not Found in MedEx / Formulary / OpenFDA",
-        "source_url": f"https://medex.com.bd/search?search={quote_plus(_extract_brand_core_query(q))}",
+        "source": "Not Found across 6 Verification Tiers",
+        "source_url": f"https://medex.com.bd/search?search={quote_plus(core_orig)}",
+        "corrected_from": "",
         "found": False,
     }
+
+
+# Backwards-compatible alias
+resolve_medicine_3tier = resolve_medicine_6tier
 
 
 def _form_group(dosage_form: str, raw_name: str) -> str:

@@ -11,6 +11,7 @@ class MedicineProfile {
   final String unitPriceBdt;
   final String source;
   final String sourceUrl;
+  final String correctedFrom;
   final bool found;
 
   MedicineProfile({
@@ -23,6 +24,7 @@ class MedicineProfile {
     required this.unitPriceBdt,
     required this.source,
     required this.sourceUrl,
+    this.correctedFrom = '',
     required this.found,
   });
 
@@ -39,6 +41,7 @@ class MedicineProfile {
       unitPriceBdt: (j['unit_price_bdt'] ?? '').toString(),
       source: (j['source'] ?? '').toString(),
       sourceUrl: (j['source_url'] ?? '').toString(),
+      correctedFrom: (j['corrected_from'] ?? '').toString(),
       found: j['found'] == true,
     );
   }
@@ -206,6 +209,54 @@ class NativeMedExService {
     return c.isNotEmpty ? c : raw.trim();
   }
 
+  static int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    var prev = List<int>.generate(b.length + 1, (i) => i);
+    for (var i = 1; i <= a.length; i++) {
+      final curr = List<int>.filled(b.length + 1, 0);
+      curr[0] = i;
+      for (var j = 1; j <= b.length; j++) {
+        final cost = a[i - 1] == b[j - 1] ? 0 : 1;
+        curr[j] = [curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost].reduce((x, y) => x < y ? x : y);
+      }
+      prev = curr;
+    }
+    return prev[b.length];
+  }
+
+  static String _phonetic(String s) {
+    var t = s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    t = t.replaceAll('ph', 'f').replaceAll('ck', 'c').replaceAll('k', 'c').replaceAll('z', 's').replaceAll('y', 'i');
+    return t.replaceAllMapped(RegExp(r'(.)\1+'), (m) => m.group(1)!);
+  }
+
+  static bool isSafeFuzzyMatch(String query, String candidate) {
+    final qToks = query.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((t) => t.isNotEmpty).toList();
+    final mToks = candidate.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((t) => t.isNotEmpty).toList();
+    if (qToks.isEmpty || mToks.isEmpty) return false;
+    final qMods = qToks.skip(1).toList();
+    final mMods = mToks.skip(1).toList();
+    if (qMods.length != mMods.length) return false;
+    for (var i = 0; i < qMods.length; i++) {
+      if (qMods[i] == mMods[i]) continue;
+      if (qMods[i].length >= 4 && mMods[i].length >= 4 && _levenshtein(qMods[i], mMods[i]) <= 1) continue;
+      return false;
+    }
+    final pq = _phonetic(qToks.first);
+    final pm = _phonetic(mToks.first);
+    if (pq.isEmpty || pm.isEmpty) return false;
+    if (pq == pm) return true;
+    if (pq[0] != pm[0]) return false;
+    final dist = _levenshtein(qToks.first, mToks.first) < _levenshtein(pq, pm)
+        ? _levenshtein(qToks.first, mToks.first)
+        : _levenshtein(pq, pm);
+    final minLen = qToks.first.length < mToks.first.length ? qToks.first.length : mToks.first.length;
+    final maxAllowed = minLen < 4 ? 0 : (minLen <= 5 ? 1 : 2);
+    return dist <= maxAllowed;
+  }
+
   static bool brandNamesMatch(String coreBrand, String medexBrand) {
     final qToks = coreBrand.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((t) => t.isNotEmpty).toList();
     final mToks = medexBrand.toLowerCase().split(RegExp(r'[^a-z0-9]+')).where((t) => t.isNotEmpty).toList();
@@ -325,12 +376,21 @@ class NativeMedExService {
       // Fall through cleanly to Tier 2 & Tier 3
     }
 
-    // Tier 2: Built-in Curated BD Formulary fallback
+    // Tier 2: Built-in Curated BD Formulary (Exact or safe 1-2 char typo match)
     final key = core.toLowerCase();
-    if (_curatedFallback.containsKey(key)) {
-      final entry = _curatedFallback[key]!;
+    String? matchedKey = _curatedFallback.containsKey(key) ? key : null;
+    if (matchedKey == null) {
+      for (final k in _curatedFallback.keys) {
+        if (isSafeFuzzyMatch(core, k)) {
+          matchedKey = k;
+          break;
+        }
+      }
+    }
+    if (matchedKey != null) {
+      final entry = _curatedFallback[matchedKey]!;
       return MedicineProfile(
-        brandName: core,
+        brandName: matchedKey.split(' ').map((w) => w.isEmpty ? '' : w[0].toUpperCase() + w.substring(1)).join(' '),
         dosageForm: 'Oral',
         genericRaw: entry['generic'] as String,
         normalizedIngredients: List<String>.from(entry['ing'] as List),
@@ -341,6 +401,7 @@ class NativeMedExService {
         unitPriceBdt: '',
         source: 'MedTrust Curated Formulary',
         sourceUrl: '',
+        correctedFrom: matchedKey != key ? core : '',
         found: true,
       );
     }

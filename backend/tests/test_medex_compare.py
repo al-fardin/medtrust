@@ -6,6 +6,8 @@ from app.services.medex_compare import (
     extract_strength_numbers,
     _brand_names_match,
     _lookup_local_formulary,
+    is_safe_fuzzy_brand_match,
+    _fuzzy_match_formulary_brand,
 )
 
 
@@ -149,3 +151,26 @@ def test_compare_api_endpoint_validation():
     client = TestClient(app)
     resp = client.post("/api/compare/medicines", json={"prescribed_medicine": "", "pharmacy_medicine": "Seclo 20"})
     assert resp.status_code in (400, 422)
+
+
+def test_fuzzy_typo_correction_handles_1_2_letter_typos_safely():
+    # Phonetic & 1-2 letter typos should match cleanly
+    assert is_safe_fuzzy_brand_match("Seklo", "Seclo")[0] is True
+    assert is_safe_fuzzy_brand_match("Secloo", "Seclo")[0] is True
+    assert is_safe_fuzzy_brand_match("Losactil", "Losectil")[0] is True
+    assert is_safe_fuzzy_brand_match("Bizaran", "Bizoran")[0] is True
+    assert is_safe_fuzzy_brand_match("Amlokard", "Amlocard")[0] is True
+    assert is_safe_fuzzy_brand_match("Olmevs AM", "Olmevas AM")[0] is True
+    assert is_safe_fuzzy_brand_match("Nappa Extra", "Napa Extra")[0] is True
+
+    # Clinical safety locks: NEVER cross FDC modifiers or unrelated look-alike drugs!
+    assert is_safe_fuzzy_brand_match("Napa", "Napa Extra")[0] is False
+    assert is_safe_fuzzy_brand_match("Olmecar A", "Olmecar")[0] is False
+    assert is_safe_fuzzy_brand_match("Seclo", "Sergel")[0] is False
+
+    # Formulary typo match returns corrected query & sets corrected_from
+    corrected_q, hit = _fuzzy_match_formulary_brand("Seklo 20")
+    assert corrected_q == "Seclo 20"
+    assert hit is not None
+    assert hit["normalized_ingredients"] == ["omeprazole"]
+    assert hit["corrected_from"] == "Seklo"
