@@ -33,9 +33,11 @@ class MedTrustShell extends StatefulWidget {
 }
 
 class _MedTrustShellState extends State<MedTrustShell> {
+  static const String defaultBackendUrl = 'https://medtrust-api-llvz.onrender.com';
+
   int _tabIndex = 0; // 0 = Compare Meds (instant standalone), 1 = Home, 2 = Routine, 3 = Safety, 4 = Ask AI
   bool _isBangla = false;
-  final MedTrustApiClient _api = MedTrustApiClient();
+  final MedTrustApiClient _api = MedTrustApiClient(baseUrl: defaultBackendUrl);
   List<Map<String, dynamic>> _patients = [];
   Map<String, dynamic>? _activePatient;
   List<String> _providers = [];
@@ -48,13 +50,14 @@ class _MedTrustShellState extends State<MedTrustShell> {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedUrl = prefs.getString('medtrust_server_url') ?? '';
+    final savedUrl = prefs.getString('medtrust_server_url');
+    final effectiveUrl = (savedUrl == null || savedUrl.trim().isEmpty) ? defaultBackendUrl : savedUrl.trim();
     final savedBn = prefs.getBool('medtrust_bn') ?? false;
     setState(() {
-      _api.baseUrl = savedUrl;
+      _api.baseUrl = effectiveUrl;
       _isBangla = savedBn;
     });
-    if (savedUrl.isNotEmpty) {
+    if (effectiveUrl.isNotEmpty) {
       await _syncServer();
     }
   }
