@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from app.config import get_cors_origins, get_provider_chain, get_uploads_dir
 from app.db import get_conn
 from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms
@@ -51,6 +52,13 @@ def create_app() -> FastAPI:
         ):
             trigger_background_sync()
         return response
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    def app_download_portal():
+        portal_file = Path(__file__).resolve().parent / "static" / "download.html"
+        if portal_file.exists():
+            return HTMLResponse(portal_file.read_text(encoding="utf-8"))
+        return HTMLResponse("<h1>MedTrust API</h1><p><a href='/api/health'>Health</a></p>")
 
     @app.get("/api/health")
     def health():
