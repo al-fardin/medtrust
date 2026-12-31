@@ -217,7 +217,7 @@ async def voice_converse(
                     "Return JSON ONLY: {\"reply\": str, \"urgency\": \"green\"|\"amber\"|\"red\", \"next_steps\": [str]}"
                 ),
                 user_prompt=f"{chr(10).join(context_lines) or 'No profile records yet.'}\n\nUser spoke: {transcript}",
-                model_role="router",  # Uses ultra-fast gpt-4o-mini (~0.6-0.8s!) for snappy real-time voice!
+                model_role="voice",  # Uses flagship gpt-5.6-terra (reasoning_effort=low for snappy speed + doctor-grade Bangla!)
                 patient=snap["patient"] if snap else None,
                 temperature=0.35,
             ) or {}

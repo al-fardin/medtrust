@@ -11,9 +11,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_SETTINGS: dict[str, Any] = {
     "openai_base_url": "https://api.openai.com/v1",
-    "chat_model": "gpt-4o",
-    "router_model": "gpt-4o-mini",
-    "vision_model": "gpt-4o",
+    "chat_model": "gpt-5.6-terra",
+    "router_model": "gpt-5.6-terra",
+    "vision_model": "gpt-5.6-terra",
     "embedding_model": "text-embedding-3-small",
     "confidence_threshold": 0.85,
     "max_crag_loops": 2,

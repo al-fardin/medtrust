@@ -74,7 +74,7 @@ def transcribe_audio_bytes(
         if name != "openai":
             continue
         client = svc._make_client(spec)
-        for model in ("gpt-4o-mini-transcribe", "gpt-4o-transcribe", "whisper-1"):
+        for model in ("gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"):
             try:
                 buf = io.BytesIO(audio_bytes)
                 buf.name = safe_filename
@@ -125,21 +125,21 @@ def _synthesize_openai_tts_mp3(text: str, voice: str = "coral", is_bangla: bool 
                 else "Speak in a warm, calm, friendly conversational voice like a caring physician."
             )
             resp = client.audio.speech.create(
-                model="gpt-4o-mini-tts",
+                model="gpt-4o-mini-tts-2025-12-15",
                 voice=safe_voice,
                 input=text[:3000],
                 instructions=instructions,
                 response_format="mp3",
             )
-            return resp.content, f"gpt-4o-mini-tts:{safe_voice}"
+            return resp.content, f"gpt-4o-mini-tts-2025-12-15:{safe_voice}"
         except Exception:
             resp = client.audio.speech.create(
-                model="tts-1",
+                model="tts-1-hd",
                 voice=safe_voice if safe_voice in {"alloy", "echo", "fable", "nova", "onyx", "shimmer"} else "nova",
                 input=text[:3000],
                 response_format="mp3",
             )
-            return resp.content, f"tts-1:{safe_voice}"
+            return resp.content, f"tts-1-hd:{safe_voice}"
     raise RuntimeError("OpenAI TTS unavailable")
 
 

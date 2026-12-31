@@ -103,6 +103,17 @@ class OpenAIService:
     def _make_client(self, spec: dict[str, str]) -> OpenAI:
         return OpenAI(api_key=spec["api_key"], base_url=spec["base_url"], timeout=25.0)
 
+    def _completion_kwargs(self, model: str, temperature: float | None = None, fast_reasoning: bool = False) -> dict[str, Any]:
+        """Handle GPT-5 reasoning model parameter rules cleanly (GPT-5 models reject non-default temperature)."""
+        kw: dict[str, Any] = {"model": model}
+        is_gpt5 = model.lower().startswith("gpt-5") or model.lower().startswith("o1") or model.lower().startswith("o3")
+        if is_gpt5:
+            if fast_reasoning:
+                kw["reasoning_effort"] = "low"
+        elif temperature is not None:
+            kw["temperature"] = temperature
+        return kw
+
     def test_connection(self) -> dict[str, Any]:
         providers = self._providers()
         if not providers:
@@ -115,11 +126,10 @@ class OpenAIService:
             model = spec["router_model"]
             try:
                 client = self._make_client(spec)
+                kw = self._completion_kwargs(model, temperature=0, fast_reasoning=True)
                 resp = client.chat.completions.create(
-                    model=model,
+                    **kw,
                     messages=[{"role": "user", "content": "Reply with OK."}],
-                    max_tokens=5,
-                    temperature=0,
                 )
                 reply = (resp.choices[0].message.content or "").strip()
                 self.last_provider = spec["name"]
@@ -179,16 +189,17 @@ class OpenAIService:
 
         for spec in providers:
             model = spec["router_model"] if model_role == "router" else spec["chat_model"]
+            fast_mode = model_role in {"router", "voice"}
             client = self._make_client(spec)
             try:
+                kw = self._completion_kwargs(model, temperature=temperature, fast_reasoning=fast_mode)
                 resp = client.chat.completions.create(
-                    model=model,
+                    **kw,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": safe_user},
                     ],
                     response_format={"type": "json_object"},
-                    temperature=temperature,
                 )
                 parsed = _extract_json_object(resp.choices[0].message.content or "")
                 if parsed:
@@ -199,15 +210,15 @@ class OpenAIService:
                 if _is_fatal_provider_error(exc):
                     # Quota exhausted, billing error, auth error, or outage -> immediately try next backup provider
                     continue
-                # Non-fatal schema/format error -> retry once on same provider without strict response_format
+                # Non-fatal schema/format error -> retry once on same provider without strict response_format / reasoning_effort
                 try:
+                    kw_fallback = self._completion_kwargs(model, temperature=temperature, fast_reasoning=False)
                     resp = client.chat.completions.create(
-                        model=model,
+                        **kw_fallback,
                         messages=[
                             {"role": "system", "content": system_prompt + "\nReturn ONLY valid JSON."},
                             {"role": "user", "content": safe_user},
                         ],
-                        temperature=temperature,
                     )
                     parsed = _extract_json_object(resp.choices[0].message.content or "")
                     if parsed:
@@ -236,8 +247,9 @@ class OpenAIService:
                 continue
             client = self._make_client(spec)
             try:
+                kw = self._completion_kwargs(model, temperature=0.1, fast_reasoning=True)
                 resp = client.chat.completions.create(
-                    model=model,
+                    **kw,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {
@@ -252,7 +264,6 @@ class OpenAIService:
                         },
                     ],
                     response_format={"type": "json_object"},
-                    temperature=0.1,
                 )
                 parsed = _extract_json_object(resp.choices[0].message.content or "")
                 if parsed:
@@ -263,8 +274,9 @@ class OpenAIService:
                 if _is_fatal_provider_error(exc):
                     continue
                 try:
+                    kw_fb = self._completion_kwargs(model, temperature=0.1, fast_reasoning=False)
                     resp = client.chat.completions.create(
-                        model=model,
+                        **kw_fb,
                         messages=[
                             {"role": "system", "content": system_prompt + "\nReturn ONLY valid JSON."},
                             {
@@ -278,7 +290,6 @@ class OpenAIService:
                                 ],
                             },
                         ],
-                        temperature=0.1,
                     )
                     parsed = _extract_json_object(resp.choices[0].message.content or "")
                     if parsed:
