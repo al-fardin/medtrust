@@ -59,7 +59,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
   bool _thinking = false;
   bool _speaking = false;
   bool _liveVoiceOverlay = false;
-  bool _autoHandsFree = true;
+  bool _autoHandsFree = false;
   String _voicePreset = 'nabanita'; // nabanita | pradeep | nova
   String _lastHeard = '';
   String _lastSpoken = '';
@@ -75,6 +75,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     super.initState();
     _orbCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
       ..repeat(reverse: true);
+    _configureAudioOutput();
     _player.onPlayerComplete.listen((_) {
       if (!mounted) return;
       setState(() => _speaking = false);
@@ -150,6 +151,23 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     });
   }
 
+  Future<void> _configureAudioOutput() async {
+    try {
+      await _player.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            isSpeakerphoneOn: true,
+            stayAwake: true,
+            contentType: AndroidContentType.speech,
+            usageType: AndroidUsageType.media,
+            audioFocus: AndroidAudioFocus.gainTransient,
+          ),
+        ),
+      );
+      await _player.setVolume(1.0);
+    } catch (_) {}
+  }
+
   Future<void> _stopAudio() async {
     try {
       await _player.stop();
@@ -165,6 +183,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       final dir = await getTemporaryDirectory();
       final outFile = File('${dir.path}/medtrust_reply_${DateTime.now().millisecondsSinceEpoch}.mp3');
       await outFile.writeAsBytes(bytes, flush: true);
+      await _configureAudioOutput();
+      await Future.delayed(const Duration(milliseconds: 180));
       if (mounted) setState(() => _speaking = true);
       await _player.play(DeviceFileSource(outFile.path));
     } catch (e) {
@@ -217,11 +237,11 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         return;
       }
       final dir = await getTemporaryDirectory();
-      final path = '${dir.path}/medtrust_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      // Use universal uncompressed 16kHz mono PCM WAV — 100% reliable on every Android device & Whisper!
+      final path = '${dir.path}/medtrust_voice_${DateTime.now().millisecondsSinceEpoch}.wav';
       await _recorder.start(
         const RecordConfig(
-          encoder: AudioEncoder.aacLc,
-          bitRate: 64000,
+          encoder: AudioEncoder.wav,
           sampleRate: 16000,
           numChannels: 1,
         ),
@@ -249,7 +269,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
   Future<void> _stopRecordingAndSend() async {
     if (!_recording) return;
     _recTimer?.cancel();
-    final pid = widget.activePatient?['id']?.toString();
+    final pid = widget.activePatient?['id']?.toString() ?? 'guest';
     String? savedPath;
     try {
       savedPath = await _recorder.stop();
@@ -259,8 +279,14 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     if (!mounted) return;
     setState(() => _recording = false);
 
-    if (pid == null || savedPath == null || !File(savedPath).existsSync()) return;
-    if (await File(savedPath).length() < 400) {
+    if (savedPath == null || !File(savedPath).existsSync()) {
+      setState(() => _statusErr = widget.isBangla
+          ? 'অডিও ফাইল সেভ হয়নি — মাইক্রোফোন পারমিশন চেক করে আবার বলুন।'
+          : 'Audio file was not captured — check microphone permission and try again.');
+      return;
+    }
+    final byteLen = await File(savedPath).length();
+    if (byteLen < 1200) {
       setState(() {
         _statusErr = widget.isBangla
             ? 'কথা খুব ছোট ছিল — অন্তত ১–২ সেকেন্ড পরিষ্কার করে বলুন।'
@@ -324,7 +350,15 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
   Future<void> _sendTextMessage() async {
     final text = _ctrl.text.trim();
     final pid = widget.activePatient?['id']?.toString();
-    if (text.isEmpty || pid == null || _thinking) return;
+    if (text.isEmpty || _thinking) return;
+    if (pid == null) {
+      setState(() {
+        _statusErr = widget.isBangla
+            ? 'টেক্সট চ্যাটের জন্য Home থেকে একটি প্রোফাইল তৈরি করুন, অথবা উপরে Live Voice Talk ব্যবহার করুন!'
+            : 'Create a profile in Home for saved text chat, or tap Live Voice Talk above right now!';
+      });
+      return;
+    }
     _ctrl.clear();
     FocusScope.of(context).unfocus();
     setState(() {
@@ -620,34 +654,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       return ListView(
         padding: EdgeInsets.fromLTRB(16, 12, 16, 134 + sysBottom),
         children: [CloudNoticeCard(onOpenSettings: widget.onOpenSettings, isBangla: bn)],
-      );
-    }
-
-    if (widget.activePatient == null) {
-      return Padding(
-        padding: const EdgeInsets.all(20),
-        child: Center(
-          child: GlassCard(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.record_voice_over_rounded, size: 42, color: MedTrustColors.violetLight),
-                const SizedBox(height: 10),
-                Text(
-                  bn ? 'রিয়েল ভয়েস AI চালু করতে আগে হোম থেকে একটি প্রোফাইল তৈরি করুন।' : 'Create your profile in Home first to talk with MedTrust Voice AI.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: MedTrustColors.textSecondary, height: 1.4),
-                ),
-                const SizedBox(height: 14),
-                FilledButton(
-                  onPressed: widget.onGoHome,
-                  style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                  child: Text(bn ? 'হোমে যান' : 'Go to Home'),
-                ),
-              ],
-            ),
-          ),
-        ),
       );
     }
 

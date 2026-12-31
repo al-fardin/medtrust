@@ -28,15 +28,31 @@ def clean_text_for_voice(text: str) -> str:
     return cleaned
 
 
+def _detect_audio_filename(audio_bytes: bytes, fallback: str = "voice.wav") -> str:
+    head = audio_bytes[:16]
+    if head.startswith(b"RIFF") and b"WAVE" in head:
+        return "voice.wav"
+    if len(head) >= 8 and head[4:8] == b"ftyp":
+        return "voice.m4a"
+    if head.startswith(b"OggS"):
+        return "voice.ogg"
+    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return "voice.mp3"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "voice.webm"
+    return fallback or "voice.wav"
+
+
 def transcribe_audio_bytes(
     audio_bytes: bytes,
-    filename: str = "voice.m4a",
+    filename: str = "voice.wav",
     language_hint: str = "",
 ) -> dict[str, Any]:
     """Transcribe Bangla/Banglish/English speech using OpenAI Whisper with Groq Whisper failover."""
     if not audio_bytes or len(audio_bytes) < 200:
         raise ValueError("Audio recording is too short. Please speak clearly for at least 1 second.")
 
+    safe_filename = _detect_audio_filename(audio_bytes, fallback=filename)
     svc = OpenAIService()
     chain = get_provider_chain()
     errors: list[str] = []
@@ -49,13 +65,12 @@ def transcribe_audio_bytes(
         try:
             client = svc._make_client(spec)
             buf = io.BytesIO(audio_bytes)
-            buf.name = filename or "voice.m4a"
+            buf.name = safe_filename
             kwargs: dict[str, Any] = {
                 "model": model,
                 "file": buf,
                 "prompt": CLINICAL_STT_PROMPT,
             }
-            # Only pass language hint if strictly bn or en; auto-detect handles mixed Bangla+English best
             if language_hint in {"bn", "en"} and name == "openai":
                 kwargs["language"] = language_hint
             res = client.audio.transcriptions.create(**kwargs)

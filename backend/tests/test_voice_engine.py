@@ -13,10 +13,10 @@ def test_clean_text_for_voice_removes_markdown_and_citations():
     assert "Napa" in cleaned
 
 
-def test_app_version_endpoint_reports_v130():
+def test_app_version_endpoint_reports_v131():
     client = TestClient(app)
     r = client.get("/api/app/version")
     assert r.status_code == 200
     data = r.json()
-    assert data["latest_version"] == "1.3.0"
+    assert data["latest_version"] == "1.3.1"
     assert "medtrust-app" in data["download_url"]
