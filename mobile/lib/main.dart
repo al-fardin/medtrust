@@ -47,7 +47,7 @@ class MedTrustShell extends StatefulWidget {
   State<MedTrustShell> createState() => _MedTrustShellState();
 }
 
-class _MedTrustShellState extends State<MedTrustShell> {
+class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserver {
   static const String defaultBackendUrl = 'https://medtrust-api-llvz.onrender.com';
 
   // 0 = Compare, 1 = Scan (Rx & Labs), 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
@@ -59,11 +59,34 @@ class _MedTrustShellState extends State<MedTrustShell> {
   Map<String, dynamic>? _activePatient;
   List<String> _providers = [];
   AppUpdateInfo? _pendingUpdate;
+  DateTime? _lastUpdateCheck;
+  bool _updateDialogShown = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadPrefs();
+    // Immediately check for app updates on startup without waiting for backend wake-up!
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkUpdatesSilently();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final now = DateTime.now();
+      if (_lastUpdateCheck == null || now.difference(_lastUpdateCheck!).inMinutes >= 5) {
+        _checkUpdatesSilently();
+      }
+    }
   }
 
   Future<void> _loadPrefs() async {
@@ -78,15 +101,18 @@ class _MedTrustShellState extends State<MedTrustShell> {
     if (effectiveUrl.isNotEmpty) {
       await _syncServer();
     }
-    _checkUpdatesSilently();
   }
 
   Future<void> _checkUpdatesSilently({bool showUpToDateToast = false}) async {
+    _lastUpdateCheck = DateTime.now();
     final info = await AppUpdateService.checkForUpdate(backendBaseUrl: _api.baseUrl);
     if (!mounted) return;
     if (info != null && info.hasUpdate) {
       setState(() => _pendingUpdate = info);
-      _showUpdateDialog(info);
+      if (!_updateDialogShown || showUpToDateToast) {
+        _updateDialogShown = true;
+        _showUpdateDialog(info);
+      }
     } else if (showUpToDateToast) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -101,60 +127,154 @@ class _MedTrustShellState extends State<MedTrustShell> {
   }
 
   Future<void> _showUpdateDialog(AppUpdateInfo info) async {
+    bool downloading = false;
+    double progress = 0.0;
+    String progressLabel = '';
+    String? errMsg;
+
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1A0F30),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: Row(
-          children: [
-            const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _isBangla ? 'নতুন আপডেট এসেছে!' : 'New Update Available!',
-                style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          backgroundColor: const Color(0xFF1A0F30),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          title: Row(
+            children: [
+              const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _isBangla ? 'নতুন আপডেট এসেছে!' : 'New Update Ready!',
+                  style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: MedTrustColors.emerald.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        'v${info.currentVersion}  →  v${info.latestVersion}',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MedTrustColors.emerald),
+                      ),
+                    ),
+                    if (info.fileSizeMb != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: MedTrustColors.sky.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          '${info.fileSizeMb!.toStringAsFixed(1)} MB',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.sky),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  info.releaseNotes,
+                  style: const TextStyle(fontSize: 13, color: MedTrustColors.textSecondary, height: 1.45),
+                ),
+                if (downloading) ...[
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: LinearProgressIndicator(
+                      value: progress > 0 ? progress : null,
+                      minHeight: 8,
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      color: MedTrustColors.emerald,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    progressLabel.isEmpty
+                        ? (_isBangla ? 'আপডেট ডাউনলোড হচ্ছে...' : 'Downloading update...')
+                        : progressLabel,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
+                  ),
+                ],
+                if (errMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(errMsg!, style: const TextStyle(fontSize: 12, color: MedTrustColors.amber)),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (!downloading)
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text(_isBangla ? 'পরে করব' : 'Later'),
+              ),
+            if (errMsg != null)
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  AppUpdateService.launchApkDownload(info.downloadUrl);
+                },
+                child: Text(_isBangla ? 'ব্রাউজারে নামান' : 'Open Browser'),
+              ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
+              onPressed: downloading
+                  ? null
+                  : () async {
+                      setDlg(() {
+                        downloading = true;
+                        errMsg = null;
+                        progress = 0.0;
+                      });
+                      try {
+                        await AppUpdateService.downloadAndInstallInApp(
+                          url: info.downloadUrl,
+                          onProgress: (rec, tot) {
+                            if (!ctx.mounted) return;
+                            setDlg(() {
+                              progress = tot > 0 ? (rec / tot).clamp(0.0, 1.0) : 0.0;
+                              final recMb = (rec / (1024 * 1024)).toStringAsFixed(1);
+                              final totMb = tot > 0 ? (tot / (1024 * 1024)).toStringAsFixed(1) : '?';
+                              final pct = tot > 0 ? '${(progress * 100).round()}%' : '';
+                              progressLabel = '$pct ($recMb / $totMb MB)';
+                            });
+                          },
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setDlg(() {
+                            downloading = false;
+                            errMsg = _isBangla
+                                ? 'ইন-অ্যাপ ইনস্টল শুরু করা যায়নি ($e)। "ব্রাউজারে নামান" ট্যাপ করুন।'
+                                : 'Could not launch installer directly ($e). Tap "Open Browser".';
+                          });
+                        }
+                      }
+                    },
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: Text(
+                downloading
+                    ? (_isBangla ? 'ডাউনলোড হচ্ছে...' : 'Downloading...')
+                    : (_isBangla ? 'অ্যাপের ভেতরেই আপডেট করুন' : 'Download & Update'),
               ),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: MedTrustColors.emerald.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                'v${info.currentVersion}  →  v${info.latestVersion}',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MedTrustColors.emerald),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              info.releaseNotes,
-              style: const TextStyle(fontSize: 13, color: MedTrustColors.textSecondary, height: 1.45),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(_isBangla ? 'পরে করব' : 'Later'),
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-            onPressed: () {
-              Navigator.pop(ctx);
-              AppUpdateService.launchApkDownload(info.downloadUrl);
-            },
-            icon: const Icon(Icons.download_rounded, size: 18),
-            label: Text(_isBangla ? 'এখনই আপডেট করুন' : 'Update Now'),
-          ),
-        ],
       ),
     );
   }

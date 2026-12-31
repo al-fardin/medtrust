@@ -77,10 +77,11 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.2.0",
-            "build_number": 5,
-            "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Upgraded to GPT/Gemini-Live style Neural Voice Talk (Whisper Bangla/English STT + Authentic Dhaka Bangla Neural Voice) and natural, realistic conversational Bangla AI!",
+            "latest_version": "1.3.0",
+            "build_number": 6,
+            "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
+            "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
+            "release_notes": "Instant startup In-App Updater with live download progress bar & auto-installer, plus 60% smaller (~20MB) fast ARM64 updates!",
             "force_update": False,
         }
 

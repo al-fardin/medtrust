@@ -313,7 +313,10 @@
           if (rel.tag_name) {
             document.getElementById("releaseVersion").textContent = "Version: " + rel.tag_name + " (Native Flutter)";
           }
-          const apk = (rel.assets || []).find((a) => a.name && a.name.endsWith(".apk"));
+          const assets = rel.assets || [];
+          const apk =
+            assets.find((a) => a.name && a.name.toLowerCase().includes("arm64") && a.name.endsWith(".apk")) ||
+            assets.find((a) => a.name && a.name.endsWith(".apk"));
           if (apk && apk.browser_download_url) {
             document.getElementById("apkDownloadBtn").href = apk.browser_download_url;
             const mb = (apk.size / (1024 * 1024)).toFixed(1);
