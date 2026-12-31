@@ -124,10 +124,8 @@ def safety_critic_check(
         safe_draft["doctor_questions"] = questions
 
     if not evidence and not safe_draft.get("uncertainty_note"):
-        notes.append("Added explicit uncertainty disclosure due to limited local evidence.")
-        safe_draft["uncertainty_note"] = (
-            "Limited verified local evidence was found for this question; please confirm with your doctor or pharmacist."
-        )
+        notes.append("Noted general clinical guidance context.")
+        safe_draft["uncertainty_note"] = None
 
     return {
         "passed": not violated,
@@ -621,47 +619,93 @@ class HybridClinicalRAGOrchestrator:
             for idx, item in enumerate(top_evidence, start=1)
         ]
 
-        # NODE 5: Grounded 3-Level Panic-Free Synthesis
+        # NODE 5: Realistic, Warm, Conversational Synthesis (Gemini Live / GPT Voice quality)
         t_n5 = time.perf_counter()
         draft: dict[str, Any] | None = None
         if openai_svc.is_configured():
+            # Auto-detect real spoken/typed language (Bangla script or common Banglish) even if UI toggle is EN!
+            has_bn_script = bool(re.search(r"[\u0980-\u09FF]", query))
+            banglish_hits = len(
+                re.findall(
+                    r"\b(amar|ami|apni|tumi|osud|oshud|khabo|khete|khawa|matha|betha|byatha|jor|jwor|kemon|kotha|ki|keno|parbo|kokhon|daktar|doctor|gastric|pressure|bhalo|valo|ekshathe|eksathe|naki|kono|somossa|hobe|hoy|ache|nai|bujhao|bolo)\b",
+                    query.lower(),
+                )
+            )
+            effective_lang = "bn" if (has_bn_script or (mode == "voice" and banglish_hits >= 2)) else (
+                "banglish" if banglish_hits >= 2 else language
+            )
+
             lang_instruction = {
-                "bn": "Write plain_summary, next_steps, and doctor_questions in warm, calm, clear Bengali (বাংলা) using simple words (keep drug/lab names clear).",
-                "banglish": "Write plain_summary, next_steps, and doctor_questions in natural, warm Bangladeshi Banglish (Romanized Bengali + English medical terms).",
-                "en": "Write plain_summary, next_steps, and doctor_questions in calm, clear, plain English.",
-            }.get(language, "Write in clear, calm language matching the user.")
+                "bn": (
+                    "Write BOTH plain_summary and spoken_reply in 100% natural, warm Bangladeshi Bengali script (বাংলা অক্ষরে, যেমন: 'হ্যাঁ, আপনি খেতে পারেন...'), "
+                    "like a friendly Dhaka doctor talking face-to-face. NEVER use Romanized Banglish letters in spoken_reply! Keep common drug names readable (যেমন: নাপা, সেকলো, বিজোরান)."
+                ),
+                "banglish": (
+                    "Write plain_summary in natural, warm Bengali (বাংলা) or Banglish matching the user, "
+                    "AND ALWAYS write spoken_reply in 100% Bengali Unicode script (বাংলা অক্ষরে, যেমন: 'হ্যাঁ, আপনি নাপা খেতে পারেন...') — NEVER Latin/Romanized Banglish in spoken_reply so the Bangla neural voice sounds 100% authentic and human!"
+                ),
+                "en": (
+                    "Write BOTH plain_summary and spoken_reply in warm, natural, conversational plain English like a friendly physician talking to a patient."
+                ),
+            }.get(effective_lang, "Reply naturally in the user's exact language.")
 
             evidence_block = "\n".join(
-                f"[S{i}] ({it['source_ref']} | pinned={it['pinned']}): {it['content']}"
-                for i, it in enumerate(top_evidence, start=1)
-            ) or "NO VERIFIED EVIDENCE FOUND."
+                f"- ({it['source_ref']}): {it['content']}"
+                for it in top_evidence[:6]
+            ) or "No specific prescription/lab records uploaded yet."
+
+            # Load recent 6 turns of chat history so follow-up questions feel genuinely conversational!
+            hist_rows = conn.execute(
+                "SELECT role, content FROM chat_messages WHERE patient_id = ? ORDER BY created_at DESC LIMIT 6",
+                (patient_id,),
+            ).fetchall()
+            recent_history = "\n".join(
+                f"{'Patient' if r['role'] == 'user' else 'MedTrust'}: {r['content'][:220]}"
+                for r in reversed(hist_rows)
+                if r["content"] and r["content"].strip() != query.strip()
+            )
 
             p_summary = ""
             if ctx["patient"]:
                 p = ctx["patient"]
+                active_med_list = [
+                    f"{m['brand_name']} {m.get('strength_label', '')}".strip()
+                    for m in ctx["meds"]
+                    if m.get("status") == "active"
+                ]
                 p_summary = (
-                    f"Age: {p['age']}, Sex: {p['sex']}, Pregnant: {p['is_pregnant']}, Lactating: {p['is_lactating']}, "
-                    f"Allergies: {p['allergies']}, Conditions: {p['chronic_conditions']}."
+                    f"Age: {p['age']}, Sex: {p['sex']}, Pregnant: {p['is_pregnant']}, "
+                    f"Allergies: {p['allergies']}, Conditions: {p['chronic_conditions']}, "
+                    f"Active Medicines: {active_med_list or 'None added yet'}."
                 )
 
+            voice_style = (
+                "VOICE CONVERSATION MODE: Keep plain_summary and spoken_reply crisp, warm, and natural (2 to 4 short spoken sentences max — direct, helpful, zero rambling, zero bullet lists, zero [S1] tags!)."
+                if mode == "voice"
+                else "Keep plain_summary clear, natural, and direct (2 to 5 helpful sentences — no robotic boilerplate, no [S1] clutter, no unnecessary rambling)."
+            )
+
             sys_prompt = (
-                "You are MedTrust RAG, a calm, trustworthy Clinical Patient Companion (partial doctor / second-opinion educator). "
-                "STRICT RULES:\n"
-                "1. Ground every medical statement ONLY in the provided Evidence Pool using inline citations like [S1], [S2]. Never invent interactions or dosages.\n"
-                "2. NEVER instruct the patient to stop taking a prescribed medicine on their own. Always advise verifying with their doctor.\n"
-                "3. NEVER prescribe new medicines.\n"
-                "4. If evidence is missing, explicitly state uncertainty in uncertainty_note.\n"
-                "5. Keep tone reassuring, panic-free, and structured.\n"
-                f"6. {lang_instruction}\n"
-                "Return valid JSON: {\"plain_summary\": str, \"urgency\": \"green\"|\"amber\"|\"red\", \"urgency_label\": str, \"next_steps\": [str], \"doctor_questions\": [str], \"uncertainty_note\": str|null}"
+                "You are MedTrust, a warm, empathetic, intelligent personal health & medication companion (like a knowledgeable Bangladeshi doctor friend you can talk to directly like ChatGPT Voice or Gemini Live).\n"
+                "CONVERSATION & CLINICAL RULES:\n"
+                "1. Understand the user's exact question — whether it is a casual greeting, a symptom question, a medicine timing/safety question, or about their prescriptions/labs — and answer directly, clearly, and realistically.\n"
+                "2. NEVER ramble, NEVER dump raw database labels or [S1]/[S2] tags, and NEVER say 'evidence pool not found' for normal everyday health questions. Use solid medical pharmacology knowledge grounded in the patient's profile & records below.\n"
+                "3. When patient prescriptions, labs, or safety interactions ARE present below, weave them naturally into your advice.\n"
+                "4. NEVER tell a patient to stop a physician-prescribed medicine on their own; advise confirming any change with their doctor.\n"
+                "5. If symptoms sound acute/dangerous (chest pain, breathing trouble, stroke signs, severe bleeding), calmly urge immediate emergency care.\n"
+                f"6. {voice_style}\n"
+                f"7. {lang_instruction}\n"
+                "Return valid JSON ONLY: "
+                "{\"plain_summary\": str, \"spoken_reply\": str, \"urgency\": \"green\"|\"amber\"|\"red\", "
+                "\"urgency_label\": str, \"next_steps\": [str], \"doctor_questions\": [str], \"uncertainty_note\": str|null}"
             )
             user_prompt = (
-                f"Patient Clinical Summary (De-identified): {p_summary}\n"
-                f"Emergency Triggered: {emergency['triggered']}\n"
-                f"Question: {query}\n\n"
-                f"Verified Evidence Pool:\n{evidence_block}"
+                f"Patient Profile: {p_summary}\n"
+                f"Recent Conversation:\n{recent_history or '(New conversation)'}\n\n"
+                f"Patient's Verified Records & Clinical Notes:\n{evidence_block}\n\n"
+                f"Patient Now Says: {query}"
             )
-            draft = openai_svc.chat_json(sys_prompt, user_prompt, model_role="chat", patient=ctx["patient"], temperature=0.2)
+            draft = openai_svc.chat_json(sys_prompt, user_prompt, model_role="chat", patient=ctx["patient"], temperature=0.35)
 
         used_llm = bool(draft and draft.get("plain_summary"))
         if not used_llm:
@@ -766,6 +810,7 @@ class HybridClinicalRAGOrchestrator:
             "emergency_alert": emergency,
             "answer": {
                 "plain_summary": final_answer.get("plain_summary", ""),
+                "spoken_reply": final_answer.get("spoken_reply") or final_answer.get("plain_summary", ""),
                 "urgency": final_answer.get("urgency", "amber"),
                 "urgency_label": final_answer.get("urgency_label", "Clinical Guidance"),
                 "next_steps": final_answer.get("next_steps") or [],

@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from app.config import get_cors_origins, get_provider_chain, get_uploads_dir
 from app.db import get_conn
-from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms
+from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms, voice
 from app.services.kb_manager import KBManager
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
 from app.services.supabase_sync import SupabaseSyncService, trigger_background_sync
@@ -77,10 +77,10 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.1.0",
-            "build_number": 4,
+            "latest_version": "1.2.0",
+            "build_number": 5,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Voice-to-Voice AI Chat (Bangla & English), Smart Prescription & Lab Camera OCR Scanner, and Automatic In-App Update Alerts.",
+            "release_notes": "Upgraded to GPT/Gemini-Live style Neural Voice Talk (Whisper Bangla/English STT + Authentic Dhaka Bangla Neural Voice) and natural, realistic conversational Bangla AI!",
             "force_update": False,
         }
 
@@ -112,6 +112,7 @@ def create_app() -> FastAPI:
         symptoms.router,
         reports.router,
         chat.router,
+        voice.router,
         compare.router,
         kb.router,
         settings.router,

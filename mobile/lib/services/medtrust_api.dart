@@ -272,4 +272,51 @@ class MedTrustApiClient {
     if (resp.statusCode != 200) throw Exception('Care AI request failed');
     return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
   }
+
+  Future<List<Map<String, dynamic>>> getChatHistory(String patientId) async {
+    final resp = await http
+        .get(Uri.parse('$_cleanBase/api/chat/$patientId/history'))
+        .timeout(const Duration(seconds: 30));
+    if (resp.statusCode != 200) return [];
+    return List<Map<String, dynamic>>.from(jsonDecode(resp.body) as List);
+  }
+
+  Future<Map<String, dynamic>> voiceConverse({
+    required String patientId,
+    required String audioPath,
+    required String language,
+    required String voicePreset,
+  }) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$_cleanBase/api/voice/converse'));
+    req.fields['patient_id'] = patientId;
+    req.fields['language'] = language;
+    req.fields['voice_preset'] = voicePreset;
+    req.files.add(await http.MultipartFile.fromPath('file', audioPath));
+    final streamed = await req.send().timeout(const Duration(seconds: 75));
+    final resp = await http.Response.fromStream(streamed);
+    if (resp.statusCode != 200) {
+      throw Exception('Voice AI error (${resp.statusCode}): ${resp.body}');
+    }
+    return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
+  }
+
+  Future<Map<String, dynamic>> synthesizeVoice({
+    required String text,
+    required String language,
+    required String voicePreset,
+  }) async {
+    final resp = await http
+        .post(
+          Uri.parse('$_cleanBase/api/voice/tts'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'text': text,
+            'language': language,
+            'voice_preset': voicePreset,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    if (resp.statusCode != 200) throw Exception('Voice synthesis failed');
+    return Map<String, dynamic>.from(jsonDecode(resp.body) as Map);
+  }
 }

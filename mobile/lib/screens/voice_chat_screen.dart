@@ -1,10 +1,32 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:speech_to_text/speech_to_text.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import '../services/medtrust_api.dart';
 import '../theme.dart';
 import 'clinical_screens.dart';
+
+class _ChatEntry {
+  final String role; // 'user' | 'ai'
+  final String text;
+  final List<String> nextSteps;
+  final String urgency;
+  final String? audioBase64;
+  final bool fromVoice;
+
+  _ChatEntry({
+    required this.role,
+    required this.text,
+    this.nextSteps = const [],
+    this.urgency = 'green',
+    this.audioBase64,
+    this.fromVoice = false,
+  });
+}
 
 class VoiceCareAiScreen extends StatefulWidget {
   final MedTrustApiClient api;
@@ -29,202 +51,91 @@ class VoiceCareAiScreen extends StatefulWidget {
 class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTickerProviderStateMixin {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  final List<Map<String, String>> _messages = [];
+  final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _player = AudioPlayer();
 
-  final SpeechToText _stt = SpeechToText();
-  final FlutterTts _tts = FlutterTts();
+  final List<_ChatEntry> _messages = [];
+  bool _recording = false;
+  bool _thinking = false;
+  bool _speaking = false;
+  bool _liveVoiceOverlay = false;
+  bool _autoHandsFree = true;
+  String _voicePreset = 'nabanita'; // nabanita | pradeep | nova
+  String _lastHeard = '';
+  String _lastSpoken = '';
+  String? _statusErr;
+  int _recordSeconds = 0;
+  Timer? _recTimer;
+  String? _currentRecPath;
 
-  bool _sttReady = false;
-  bool _isListening = false;
-  bool _isSpeaking = false;
-  bool _sending = false;
-  bool _autoSpeakReplies = true; // Auto-read voice replies aloud
-  bool _liveVoiceMode = false; // Hands-free direct voice conversation mode
-  String _liveTranscript = '';
-  String _voiceStatus = '';
-
-  late final AnimationController _pulseCtrl;
+  late final AnimationController _orbCtrl;
 
   @override
   void initState() {
     super.initState();
-    _pulseCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
-    _initVoiceEngines();
+    _orbCtrl = AnimationController(vsync: this, duration: const Duration(milliseconds: 1200))
+      ..repeat(reverse: true);
+    _player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() => _speaking = false);
+      // In Live Voice Overlay with Auto-Listen enabled, seamlessly resume listening like Gemini Live!
+      if (_liveVoiceOverlay && _autoHandsFree && !_recording && !_thinking) {
+        Future.delayed(const Duration(milliseconds: 550), () {
+          if (mounted && _liveVoiceOverlay && _autoHandsFree && !_recording && !_thinking && !_speaking) {
+            _startRecording();
+          }
+        });
+      }
+    });
+    _loadHistory();
   }
 
-  Future<void> _initVoiceEngines() async {
-    try {
-      await _tts.setSpeechRate(0.47);
-      await _tts.setPitch(1.0);
-      await _tts.setVolume(1.0);
-      _tts.setStartHandler(() {
-        if (mounted) setState(() => _isSpeaking = true);
-      });
-      _tts.setCompletionHandler(() {
-        if (mounted) {
-          setState(() => _isSpeaking = false);
-          // In Live Voice Conversation Mode, seamlessly resume listening after AI finishes speaking!
-          if (_liveVoiceMode && !_sending && !_isListening) {
-            Future.delayed(const Duration(milliseconds: 450), () {
-              if (mounted && _liveVoiceMode && !_sending && !_isSpeaking) {
-                _startListening(autoSend: true);
-              }
-            });
-          }
-        }
-      });
-      _tts.setCancelHandler(() {
-        if (mounted) setState(() => _isSpeaking = false);
-      });
-    } catch (_) {}
+  @override
+  void didUpdateWidget(covariant VoiceCareAiScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activePatient?['id'] != widget.activePatient?['id']) {
+      _messages.clear();
+      _loadHistory();
+    }
   }
 
   @override
   void dispose() {
-    _pulseCtrl.dispose();
-    _stt.stop();
-    _tts.stop();
+    _recTimer?.cancel();
+    _orbCtrl.dispose();
+    _recorder.dispose();
+    _player.dispose();
     _ctrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
 
-  String _cleanTextForSpeech(String raw) {
-    return raw
-        .replaceAll(RegExp(r'\*\*|\*|__|`|#+'), '')
-        .replaceAll(RegExp(r'\[[^\]]+\]\([^\)]+\)'), '')
-        .replaceAll(RegExp(r'^\s*[-•]\s*', multiLine: true), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
-  Future<void> _speakText(String text) async {
-    final spoken = _cleanTextForSpeech(text);
-    if (spoken.isEmpty) return;
+  Future<void> _loadHistory() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (!widget.api.hasServer || pid == null) return;
     try {
-      await _tts.stop();
-      // Detect Bangla Unicode characters so Bangla replies always speak in bn-BD voice!
-      final hasBangla = RegExp(r'[\u0980-\u09FF]').hasMatch(spoken);
-      await _tts.setLanguage(hasBangla || widget.isBangla ? 'bn-BD' : 'en-US');
-      await _tts.speak(spoken);
-    } catch (_) {}
-  }
-
-  Future<void> _stopSpeaking() async {
-    try {
-      await _tts.stop();
-    } catch (_) {}
-    if (mounted) setState(() => _isSpeaking = false);
-  }
-
-  Future<void> _startListening({bool autoSend = true}) async {
-    if (_sending) return;
-    await _stopSpeaking();
-
-    if (!_sttReady) {
-      try {
-        _sttReady = await _stt.initialize(
-          onStatus: (status) {
-            if (!mounted) return;
-            if (status == 'done' || status == 'notListening') {
-              final captured = _liveTranscript.trim();
-              setState(() => _isListening = false);
-              if (autoSend && captured.isNotEmpty && !_sending) {
-                _liveTranscript = '';
-                _ctrl.text = captured;
-                _send(fromVoice: true);
-              }
-            }
-          },
-          onError: (err) {
-            if (!mounted) return;
-            setState(() {
-              _isListening = false;
-              _voiceStatus = widget.isBangla
-                  ? 'মাইক্রোফোন শোনা যায়নি — আবার ট্যাপ করে বলুন'
-                  : 'Could not hear audio — tap mic to speak again';
-            });
-          },
-        );
-      } catch (e) {
-        if (mounted) {
-          setState(() => _voiceStatus = 'Mic permission needed: $e');
-        }
-        return;
+      final rows = await widget.api.getChatHistory(pid);
+      if (!mounted || rows.isEmpty) return;
+      final loaded = <_ChatEntry>[];
+      for (final r in rows) {
+        final role = r['role'] == 'user' ? 'user' : 'ai';
+        final structured = r['structured_json'] as Map<String, dynamic>?;
+        final text = (structured?['plain_summary'] ?? r['content'] ?? '').toString().trim();
+        if (text.isEmpty) continue;
+        loaded.add(_ChatEntry(
+          role: role,
+          text: text,
+          urgency: (structured?['urgency'] ?? 'green').toString(),
+          nextSteps: List<String>.from(structured?['next_steps'] as List? ?? []),
+        ));
       }
-    }
-
-    if (!_sttReady) {
-      if (mounted) {
-        setState(() {
-          _voiceStatus = widget.isBangla
-              ? 'ফোনে Speech Recognition বা মাইক্রোফোন পারমিশন চালু নেই।'
-              : 'Speech recognition or microphone permission not available on this device.';
-        });
-      }
-      return;
-    }
-
-    setState(() {
-      _isListening = true;
-      _liveTranscript = '';
-      _voiceStatus = widget.isBangla ? 'শুনছি... এখন বলুন' : 'Listening... speak now';
-    });
-
-    await _stt.listen(
-      localeId: widget.isBangla ? 'bn_BD' : 'en_US',
-      listenOptions: SpeechListenOptions(
-        partialResults: true,
-        cancelOnError: true,
-        listenMode: ListenMode.dictation,
-      ),
-      pauseFor: const Duration(seconds: 3),
-      listenFor: const Duration(seconds: 35),
-      onResult: (res) {
-        if (!mounted) return;
-        setState(() {
-          _liveTranscript = res.recognizedWords;
-          _ctrl.text = res.recognizedWords;
-        });
-        if (res.finalResult && autoSend && res.recognizedWords.trim().isNotEmpty && !_sending) {
-          final text = res.recognizedWords.trim();
-          _liveTranscript = '';
-          _stt.stop();
-          setState(() => _isListening = false);
-          _ctrl.text = text;
-          _send(fromVoice: true);
-        }
-      },
-    );
-  }
-
-  Future<void> _stopListeningAndSend() async {
-    await _stt.stop();
-    final captured = (_liveTranscript.isNotEmpty ? _liveTranscript : _ctrl.text).trim();
-    setState(() {
-      _isListening = false;
-      _liveTranscript = '';
-    });
-    if (captured.isNotEmpty && !_sending) {
-      _ctrl.text = captured;
-      await _send(fromVoice: true);
-    }
-  }
-
-  void _toggleLiveVoiceMode() {
-    final next = !_liveVoiceMode;
-    setState(() {
-      _liveVoiceMode = next;
-      _autoSpeakReplies = true;
-      _voiceStatus = '';
-    });
-    if (next) {
-      _startListening(autoSend: true);
-    } else {
-      _stt.stop();
-      _stopSpeaking();
-      setState(() => _isListening = false);
-    }
+      setState(() {
+        _messages
+          ..clear()
+          ..addAll(loaded);
+      });
+      _scrollToBottom();
+    } catch (_) {}
   }
 
   void _scrollToBottom() {
@@ -232,23 +143,194 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
+          duration: const Duration(milliseconds: 260),
           curve: Curves.easeOut,
         );
       }
     });
   }
 
-  Future<void> _send({bool fromVoice = false}) async {
+  Future<void> _stopAudio() async {
+    try {
+      await _player.stop();
+    } catch (_) {}
+    if (mounted) setState(() => _speaking = false);
+  }
+
+  Future<void> _playBase64Mp3(String b64) async {
+    if (b64.isEmpty) return;
+    try {
+      await _player.stop();
+      final bytes = base64Decode(b64);
+      final dir = await getTemporaryDirectory();
+      final outFile = File('${dir.path}/medtrust_reply_${DateTime.now().millisecondsSinceEpoch}.mp3');
+      await outFile.writeAsBytes(bytes, flush: true);
+      if (mounted) setState(() => _speaking = true);
+      await _player.play(DeviceFileSource(outFile.path));
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _speaking = false;
+          _statusErr = 'Audio playback error: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _speakExistingMessage(_ChatEntry entry) async {
+    if (_speaking) {
+      await _stopAudio();
+      return;
+    }
+    if (entry.audioBase64 != null && entry.audioBase64!.isNotEmpty) {
+      await _playBase64Mp3(entry.audioBase64!);
+      return;
+    }
+    setState(() => _statusErr = null);
+    try {
+      final hasBn = RegExp(r'[\u0980-\u09FF]').hasMatch(entry.text);
+      final tts = await widget.api.synthesizeVoice(
+        text: entry.text,
+        language: hasBn || widget.isBangla ? 'bn' : 'en',
+        voicePreset: _voicePreset,
+      );
+      final b64 = (tts['audio_base64'] ?? '').toString();
+      if (b64.isNotEmpty) {
+        await _playBase64Mp3(b64);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _statusErr = 'Could not generate voice: $e');
+    }
+  }
+
+  Future<void> _startRecording() async {
+    if (_thinking || _recording) return;
+    await _stopAudio();
+    try {
+      final hasPerm = await _recorder.hasPermission();
+      if (!hasPerm) {
+        setState(() {
+          _statusErr = widget.isBangla
+              ? 'মাইক্রোফোন পারমিশন দিন (Settings থেকে Allow করুন)।'
+              : 'Microphone permission is required to talk.';
+        });
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final path = '${dir.path}/medtrust_voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.aacLc,
+          bitRate: 64000,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: path,
+      );
+      _recTimer?.cancel();
+      setState(() {
+        _currentRecPath = path;
+        _recording = true;
+        _recordSeconds = 0;
+        _statusErr = null;
+      });
+      _recTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _recordSeconds++);
+        if (_recordSeconds >= 45) {
+          _stopRecordingAndSend();
+        }
+      });
+    } catch (e) {
+      if (mounted) setState(() => _statusErr = 'Mic error: $e');
+    }
+  }
+
+  Future<void> _stopRecordingAndSend() async {
+    if (!_recording) return;
+    _recTimer?.cancel();
+    final pid = widget.activePatient?['id']?.toString();
+    String? savedPath;
+    try {
+      savedPath = await _recorder.stop();
+    } catch (_) {
+      savedPath = _currentRecPath;
+    }
+    if (!mounted) return;
+    setState(() => _recording = false);
+
+    if (pid == null || savedPath == null || !File(savedPath).existsSync()) return;
+    if (await File(savedPath).length() < 400) {
+      setState(() {
+        _statusErr = widget.isBangla
+            ? 'কথা খুব ছোট ছিল — অন্তত ১–২ সেকেন্ড পরিষ্কার করে বলুন।'
+            : 'Recording was too short — please speak clearly for at least 1–2 seconds.';
+      });
+      return;
+    }
+
+    setState(() {
+      _thinking = true;
+      _statusErr = null;
+    });
+
+    try {
+      final resp = await widget.api.voiceConverse(
+        patientId: pid,
+        audioPath: savedPath,
+        language: widget.isBangla ? 'bn' : 'en',
+        voicePreset: _voicePreset,
+      );
+      final transcript = (resp['transcript'] ?? '').toString().trim();
+      final replyText = (resp['reply_text'] ?? '').toString().trim();
+      final b64 = (resp['audio_base64'] ?? '').toString();
+      final nextSteps = List<String>.from(resp['next_steps'] as List? ?? []);
+      final urgency = (resp['urgency'] ?? 'green').toString();
+
+      if (mounted) {
+        setState(() {
+          _thinking = false;
+          _lastHeard = transcript;
+          _lastSpoken = replyText;
+          if (transcript.isNotEmpty) {
+            _messages.add(_ChatEntry(role: 'user', text: transcript, fromVoice: true));
+          }
+          _messages.add(_ChatEntry(
+            role: 'ai',
+            text: replyText.isNotEmpty ? replyText : 'Done.',
+            nextSteps: nextSteps,
+            urgency: urgency,
+            audioBase64: b64,
+            fromVoice: true,
+          ));
+        });
+        _scrollToBottom();
+        if (b64.isNotEmpty) {
+          await _playBase64Mp3(b64);
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _thinking = false;
+          _statusErr = widget.isBangla
+              ? 'ভয়েস প্রসেস করতে সমস্যা হয়েছে — আবার চেষ্টা করুন। ($e)'
+              : 'Voice conversation failed — please try again. ($e)';
+        });
+      }
+    }
+  }
+
+  Future<void> _sendTextMessage() async {
     final text = _ctrl.text.trim();
     final pid = widget.activePatient?['id']?.toString();
-    if (text.isEmpty || pid == null || _sending) return;
+    if (text.isEmpty || pid == null || _thinking) return;
     _ctrl.clear();
     FocusScope.of(context).unfocus();
     setState(() {
-      _messages.add({'role': 'user', 'text': text, 'voice': fromVoice ? '1' : '0'});
-      _sending = true;
-      _voiceStatus = widget.isBangla ? 'উত্তর তৈরি হচ্ছে...' : 'Thinking...';
+      _messages.add(_ChatEntry(role: 'user', text: text));
+      _thinking = true;
+      _statusErr = null;
     });
     _scrollToBottom();
     try {
@@ -257,27 +339,273 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         message: text,
         language: widget.isBangla ? 'bn' : 'en',
       );
-      final ans = resp['answer_markdown']?.toString() ?? resp['answer']?.toString() ?? 'Response received.';
+      // Properly unpack structured JSON response (never raw Map.toString()!)
+      final answerObj = resp['answer'];
+      String cleanReply = '';
+      List<String> steps = [];
+      String urgency = 'green';
+      if (answerObj is Map) {
+        cleanReply = (answerObj['plain_summary'] ?? '').toString().trim();
+        steps = List<String>.from(answerObj['next_steps'] as List? ?? []);
+        urgency = (answerObj['urgency'] ?? 'green').toString();
+      } else if (answerObj is String) {
+        cleanReply = answerObj.trim();
+      }
+      if (cleanReply.isEmpty) {
+        cleanReply = 'Could not generate a response right now.';
+      }
       if (mounted) {
         setState(() {
-          _messages.add({'role': 'ai', 'text': ans});
-          _voiceStatus = '';
+          _thinking = false;
+          _messages.add(_ChatEntry(
+            role: 'ai',
+            text: cleanReply,
+            nextSteps: steps,
+            urgency: urgency,
+          ));
         });
         _scrollToBottom();
-        if (_liveVoiceMode || (fromVoice && _autoSpeakReplies)) {
-          await _speakText(ans);
-        }
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _messages.add({'role': 'ai', 'text': 'Error: $e'});
-          _voiceStatus = '';
+          _thinking = false;
+          _statusErr = 'Chat error: $e';
         });
       }
-    } finally {
-      if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Widget _buildVoicePresetBar() {
+    final presets = [
+      ('nabanita', 'নবনীতা (বাংলা)'),
+      ('pradeep', 'প্রদীপ (বাংলা)'),
+      ('nova', 'Nova (EN)'),
+    ];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      alignment: WrapAlignment.center,
+      children: presets.map((p) {
+        final active = _voicePreset == p.$1;
+        return ChoiceChip(
+          label: Text(
+            p.$2,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: active ? Colors.white : MedTrustColors.textSecondary,
+            ),
+          ),
+          selected: active,
+          selectedColor: MedTrustColors.violet,
+          backgroundColor: Colors.white.withValues(alpha: 0.08),
+          side: BorderSide(color: active ? MedTrustColors.violetLight : Colors.white.withValues(alpha: 0.14)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          onSelected: (_) => setState(() => _voicePreset = p.$1),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildLiveVoiceStudio(bool bn, double sysBottom) {
+    final Color orbColor = _recording
+        ? MedTrustColors.rose
+        : _thinking
+            ? MedTrustColors.sky
+            : _speaking
+                ? MedTrustColors.emerald
+                : MedTrustColors.violet;
+
+    final String statusTitle = _recording
+        ? (bn ? 'শুনছি... কথা শেষ হলে ট্যাপ করুন (0:${_recordSeconds.toString().padLeft(2, '0')})' : 'Listening... tap orb when done (0:${_recordSeconds.toString().padLeft(2, '0')})')
+        : _thinking
+            ? (bn ? 'আপনার কথা বুঝে উত্তর তৈরি করছি...' : 'Understanding & preparing response...')
+            : _speaking
+                ? (bn ? 'MedTrust বলছে... (থামাতে ট্যাপ করুন)' : 'MedTrust is speaking... (tap to interrupt)')
+                : (bn ? 'কথা বলতে নিচের গোল বাটনে ট্যাপ করুন' : 'Tap the orb to start talking');
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(18, 6, 18, 134 + sysBottom),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                bn ? 'MedTrust লাইভ ভয়েস' : 'MedTrust Live Voice',
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: () {
+                _stopAudio();
+                if (_recording) _recorder.stop();
+                setState(() {
+                  _recording = false;
+                  _liveVoiceOverlay = false;
+                });
+              },
+              icon: const Icon(Icons.chat_bubble_outline_rounded, size: 17),
+              label: Text(bn ? 'টেক্সট চ্যাট' : 'Text Chat'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _buildVoicePresetBar(),
+        const SizedBox(height: 22),
+
+        // Gemini Live / ChatGPT Voice Style Animated Multi-Ring Glowing Orb
+        Center(
+          child: AnimatedBuilder(
+            animation: _orbCtrl,
+            builder: (_, __) {
+              final activeAnim = _recording || _thinking || _speaking;
+              final pulse = activeAnim ? _orbCtrl.value : 0.15;
+              return GestureDetector(
+                onTap: () {
+                  if (_recording) {
+                    _stopRecordingAndSend();
+                  } else if (_speaking) {
+                    _stopAudio();
+                    _startRecording();
+                  } else if (!_thinking) {
+                    _startRecording();
+                  }
+                },
+                child: SizedBox(
+                  width: 210,
+                  height: 210,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      // Outer breathing aura
+                      Container(
+                        width: 175 + (pulse * 32),
+                        height: 175 + (pulse * 32),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: orbColor.withValues(alpha: 0.12 + pulse * 0.10),
+                        ),
+                      ),
+                      // Mid halo ring
+                      Container(
+                        width: 145 + (pulse * 18),
+                        height: 145 + (pulse * 18),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: orbColor.withValues(alpha: 0.45), width: 1.5),
+                          color: orbColor.withValues(alpha: 0.18),
+                        ),
+                      ),
+                      // Core glowing orb
+                      Container(
+                        width: 118,
+                        height: 118,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              Colors.white.withValues(alpha: 0.92),
+                              orbColor,
+                              orbColor.withValues(alpha: 0.72),
+                            ],
+                            stops: const [0.0, 0.48, 1.0],
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: orbColor.withValues(alpha: 0.65),
+                              blurRadius: 34,
+                              spreadRadius: 4,
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          _recording
+                              ? Icons.stop_rounded
+                              : _thinking
+                                  ? Icons.auto_awesome_rounded
+                                  : _speaking
+                                      ? Icons.graphic_eq_rounded
+                                      : Icons.mic_rounded,
+                          size: 46,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 14),
+        Text(
+          statusTitle,
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Switch(
+              value: _autoHandsFree,
+              activeThumbColor: MedTrustColors.emerald,
+              onChanged: (v) => setState(() => _autoHandsFree = v),
+            ),
+            Text(
+              bn ? 'অটো হ্যান্ডস-ফ্রি কনভারসেশন' : 'Auto hands-free next turn',
+              style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
+            ),
+          ],
+        ),
+        if (_statusErr != null) ...[
+          const SizedBox(height: 10),
+          GlassCard(
+            tint: MedTrustColors.rose.withValues(alpha: 0.16),
+            borderColor: MedTrustColors.rose.withValues(alpha: 0.5),
+            padding: const EdgeInsets.all(12),
+            child: Text(_statusErr!, style: const TextStyle(color: Colors.white, fontSize: 12)),
+          ),
+        ],
+        if (_lastHeard.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          GlassCard(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  bn ? 'আপনি বলেছেন:' : 'You said:',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
+                ),
+                const SizedBox(height: 4),
+                Text(_lastHeard, style: const TextStyle(fontSize: 13, color: Colors.white, height: 1.4)),
+              ],
+            ),
+          ),
+        ],
+        if (_lastSpoken.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          GlassCard(
+            tint: MedTrustColors.emerald.withValues(alpha: 0.12),
+            borderColor: MedTrustColors.emerald.withValues(alpha: 0.35),
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  bn ? 'MedTrust উত্তর:' : 'MedTrust replied:',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
+                ),
+                const SizedBox(height: 4),
+                Text(_lastSpoken, style: const TextStyle(fontSize: 14, color: Colors.white, height: 1.5)),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   @override
@@ -303,10 +631,10 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.record_voice_over_rounded, size: 40, color: MedTrustColors.violetLight),
+                const Icon(Icons.record_voice_over_rounded, size: 42, color: MedTrustColors.violetLight),
                 const SizedBox(height: 10),
                 Text(
-                  bn ? 'ভয়েস ও চ্যাট AI চালু করতে আগে একটি প্রোফাইল তৈরি করুন।' : 'Create a health profile first to unlock Voice & Text Care AI.',
+                  bn ? 'রিয়েল ভয়েস AI চালু করতে আগে হোম থেকে একটি প্রোফাইল তৈরি করুন।' : 'Create your profile in Home first to talk with MedTrust Voice AI.',
                   textAlign: TextAlign.center,
                   style: const TextStyle(color: MedTrustColors.textSecondary, height: 1.4),
                 ),
@@ -314,7 +642,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                 FilledButton(
                   onPressed: widget.onGoHome,
                   style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                  child: Text(bn ? 'হোমে গিয়ে প্রোফাইল তৈরি করুন' : 'Go to Home & Create Profile'),
+                  child: Text(bn ? 'হোমে যান' : 'Go to Home'),
                 ),
               ],
             ),
@@ -323,155 +651,55 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       );
     }
 
+    if (_liveVoiceOverlay) {
+      return _buildLiveVoiceStudio(bn, sysBottom);
+    }
+
     return Column(
       children: [
-        // Top Voice Controls Header
+        // Top Launch Bar for GPT/Gemini-Live style Voice Mode
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Row(
             children: [
               Expanded(
                 child: FilledButton.icon(
-                  onPressed: _toggleLiveVoiceMode,
+                  onPressed: () {
+                    setState(() => _liveVoiceOverlay = true);
+                    _startRecording();
+                  },
                   style: FilledButton.styleFrom(
-                    backgroundColor: _liveVoiceMode ? MedTrustColors.rose : MedTrustColors.violet,
+                    backgroundColor: MedTrustColors.violet,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
                   ),
-                  icon: Icon(_liveVoiceMode ? Icons.call_end_rounded : Icons.record_voice_over_rounded, size: 19),
+                  icon: const Icon(Icons.graphic_eq_rounded, size: 20),
                   label: Text(
-                    _liveVoiceMode
-                        ? (bn ? 'ভয়েস কল বন্ধ করুন' : 'End Voice Talk')
-                        : (bn ? 'সরাসরি ভয়েসে কথা বলুন' : 'Direct Voice Talk'),
+                    bn ? 'সরাসরি ভয়েসে কথা বলুন (Live)' : 'Start Live Voice Talk',
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              IconButton.filledTonal(
-                tooltip: bn ? 'ভয়েস উত্তর চালু/বন্ধ' : 'Toggle Auto Voice Reply',
-                onPressed: () {
-                  setState(() => _autoSpeakReplies = !_autoSpeakReplies);
-                  if (!_autoSpeakReplies) _stopSpeaking();
-                },
-                style: IconButton.styleFrom(
-                  backgroundColor: _autoSpeakReplies
-                      ? MedTrustColors.emerald.withValues(alpha: 0.22)
-                      : Colors.white.withValues(alpha: 0.08),
+              if (_speaking) ...[
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  onPressed: _stopAudio,
+                  style: IconButton.styleFrom(backgroundColor: MedTrustColors.rose),
+                  icon: const Icon(Icons.stop_rounded, color: Colors.white),
                 ),
-                icon: Icon(
-                  _autoSpeakReplies ? Icons.volume_up_rounded : Icons.volume_off_rounded,
-                  color: _autoSpeakReplies ? MedTrustColors.emerald : MedTrustColors.textMuted,
-                ),
-              ),
+              ],
             ],
           ),
         ),
 
-        // Live Direct Voice Conversation Orb Panel
-        if (_liveVoiceMode)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: GlassCard(
-              tint: (_isListening
-                      ? MedTrustColors.violet
-                      : _isSpeaking
-                          ? MedTrustColors.emerald
-                          : MedTrustColors.sky)
-                  .withValues(alpha: 0.18),
-              borderColor: (_isListening
-                      ? MedTrustColors.violetLight
-                      : _isSpeaking
-                          ? MedTrustColors.emerald
-                          : MedTrustColors.sky)
-                  .withValues(alpha: 0.55),
-              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-              child: Column(
-                children: [
-                  AnimatedBuilder(
-                    animation: _pulseCtrl,
-                    builder: (_, __) {
-                      final scale = (_isListening || _isSpeaking) ? 1.0 + (_pulseCtrl.value * 0.14) : 1.0;
-                      return Transform.scale(
-                        scale: scale,
-                        child: GestureDetector(
-                          onTap: () {
-                            if (_isSpeaking) {
-                              _stopSpeaking();
-                              _startListening(autoSend: true);
-                            } else if (_isListening) {
-                              _stopListeningAndSend();
-                            } else {
-                              _startListening(autoSend: true);
-                            }
-                          },
-                          child: Container(
-                            width: 68,
-                            height: 68,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(
-                                colors: _isSpeaking
-                                    ? [MedTrustColors.emerald, const Color(0xFF059669)]
-                                    : _isListening
-                                        ? [MedTrustColors.violet, const Color(0xFF6D28D9)]
-                                        : [MedTrustColors.sky, const Color(0xFF2563EB)],
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (_isSpeaking ? MedTrustColors.emerald : MedTrustColors.violet)
-                                      .withValues(alpha: 0.55),
-                                  blurRadius: 24,
-                                ),
-                              ],
-                            ),
-                            child: Icon(
-                              _isSpeaking
-                                  ? Icons.graphic_eq_rounded
-                                  : _isListening
-                                      ? Icons.mic_rounded
-                                      : Icons.mic_none_rounded,
-                              color: Colors.white,
-                              size: 32,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    _isSpeaking
-                        ? (bn ? 'MedTrust AI উত্তর বলছে... (থামাতে ট্যাপ করুন)' : 'MedTrust AI is speaking... (tap to interrupt)')
-                        : _sending
-                            ? (bn ? 'আপনার ডেটা বিশ্লেষণ হচ্ছে...' : 'Analyzing your clinical records...')
-                            : _isListening
-                                ? (bn ? 'শুনছি... কথা বলুন (পাঠাতে ট্যাপ করুন)' : 'Listening... speak your question')
-                                : (bn ? 'কথা বলতে মাইকে ট্যাপ করুন' : 'Tap the orb to speak'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
-                    textAlign: TextAlign.center,
-                  ),
-                  if (_liveTranscript.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '"$_liveTranscript"',
-                      style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight, fontStyle: FontStyle.italic),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-
-        if (_voiceStatus.isNotEmpty && !_liveVoiceMode)
+        if (_statusErr != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-            child: Text(_voiceStatus, style: const TextStyle(fontSize: 12, color: MedTrustColors.amber)),
+            child: Text(_statusErr!, style: const TextStyle(fontSize: 12, color: MedTrustColors.amber)),
           ),
 
-        // Chat Feed
+        // Chat History List
         Expanded(
           child: ListView.builder(
             controller: _scrollCtrl,
@@ -484,74 +712,86 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        bn ? 'ভয়েস বা টেক্সটে জিজ্ঞেস করুন' : 'Speak or Type Your Health Question',
+                        bn ? 'বাংলা বা English-এ সরাসরি কথা বলুন' : 'Talk Naturally in Bangla or English',
                         style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
                       ),
                       const SizedBox(height: 6),
                       Text(
                         bn
-                            ? 'উপরের "সরাসরি ভয়েসে কথা বলুন" বাটনে ট্যাপ করে বাংলায় কথা বলুন — AI ভয়েসেই উত্তর দেবে! অথবা নিচের মাইক আইকনে ট্যাপ করে ভয়েস মেসেজ পাঠান।'
-                            : 'Tap "Direct Voice Talk" above for hands-free voice conversation (you speak, AI replies by voice!), or tap the mic icon below to send a voice message.',
-                        style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13, height: 1.45),
+                            ? 'উপরের "সরাসরি ভয়েসে কথা বলুন" বাটনে ট্যাপ করে একদম মানুষের মতো কথা বলুন — বাংলা কথা নিখুঁত বুঝবে এবং বাস্তব বাংলা কণ্ঠেই উত্তর দেবে!'
+                            : 'Tap "Start Live Voice Talk" above for real human-like voice conversation powered by Whisper Bangla/English recognition and Neural Voice replies.',
+                        style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13, height: 1.5),
                       ),
+                      const SizedBox(height: 12),
+                      _buildVoicePresetBar(),
                     ],
                   ),
                 );
               }
               final m = _messages[i];
-              final isUser = m['role'] == 'user';
+              final isUser = m.role == 'user';
               return Align(
                 alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(13),
-                  constraints: BoxConstraints(maxWidth: MediaQuery.of(ctx).size.width * 0.84),
+                  padding: const EdgeInsets.all(14),
+                  constraints: BoxConstraints(maxWidth: MediaQuery.of(ctx).size.width * 0.85),
                   decoration: BoxDecoration(
                     color: isUser
-                        ? MedTrustColors.violet.withValues(alpha: 0.86)
-                        : const Color(0xFF1A1030).withValues(alpha: 0.90),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                        ? MedTrustColors.violet.withValues(alpha: 0.88)
+                        : const Color(0xFF1A1030).withValues(alpha: 0.92),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: !isUser && m.urgency == 'red'
+                          ? MedTrustColors.rose.withValues(alpha: 0.65)
+                          : Colors.white.withValues(alpha: 0.14),
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        m['text'] ?? '',
-                        style: const TextStyle(color: Colors.white, fontSize: 13, height: 1.45),
+                        m.text,
+                        style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.5),
                       ),
+                      if (!isUser && m.nextSteps.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        for (final step in m.nextSteps.take(3))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              '• $step',
+                              style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight, height: 1.4),
+                            ),
+                          ),
+                      ],
                       if (!isUser) ...[
                         const SizedBox(height: 8),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            InkWell(
+                        InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => _speakExistingMessage(m),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.10),
                               borderRadius: BorderRadius.circular(14),
-                              onTap: () => _isSpeaking ? _stopSpeaking() : _speakText(m['text'] ?? ''),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.10),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      _isSpeaking ? Icons.stop_rounded : Icons.volume_up_rounded,
-                                      size: 14,
-                                      color: MedTrustColors.emerald,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _isSpeaking ? (bn ? 'থামান' : 'Stop') : (bn ? 'শুনুন' : 'Listen'),
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ),
-                          ],
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
+                                  size: 15,
+                                  color: MedTrustColors.emerald,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _speaking ? (bn ? 'থামান' : 'Stop') : (bn ? 'ভয়েসে শুনুন' : 'Listen'),
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ],
@@ -562,22 +802,22 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
           ),
         ),
 
-        // Input Bar + Voice Mic Button (safely lifted above floating bottom dock)
+        // Bottom Text + Real Whisper Voice Input Bar
         Padding(
           padding: EdgeInsets.fromLTRB(14, 6, 14, 114 + sysBottom),
           child: Row(
             children: [
               IconButton.filled(
-                tooltip: bn ? 'ভয়েসে বলুন' : 'Send Voice Message',
-                onPressed: _sending
+                tooltip: _recording ? 'Stop & Send Voice' : 'Record Voice Message',
+                onPressed: _thinking
                     ? null
-                    : () => _isListening ? _stopListeningAndSend() : _startListening(autoSend: true),
+                    : () => _recording ? _stopRecordingAndSend() : _startRecording(),
                 style: IconButton.styleFrom(
-                  backgroundColor: _isListening ? MedTrustColors.rose : Colors.white.withValues(alpha: 0.12),
+                  backgroundColor: _recording ? MedTrustColors.rose : Colors.white.withValues(alpha: 0.12),
                   minimumSize: const Size(48, 48),
                 ),
                 icon: Icon(
-                  _isListening ? Icons.stop_rounded : Icons.mic_rounded,
+                  _recording ? Icons.stop_rounded : Icons.mic_rounded,
                   color: Colors.white,
                 ),
               ),
@@ -586,21 +826,21 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                 child: TextField(
                   controller: _ctrl,
                   decoration: InputDecoration(
-                    hintText: _isListening
-                        ? (bn ? 'শুনছি...' : 'Listening...')
-                        : (bn ? 'লিখুন বা মাইকে বলুন...' : 'Type or tap mic to speak...'),
+                    hintText: _recording
+                        ? (bn ? 'রেকর্ড হচ্ছে (0:${_recordSeconds.toString().padLeft(2, '0')}) — পাঠাতে স্টপ চাপুন' : 'Recording (0:${_recordSeconds.toString().padLeft(2, '0')}) — tap stop to send')
+                        : (bn ? 'বাংলা বা English-এ লিখুন...' : 'Ask in Bangla or English...'),
                   ),
-                  onSubmitted: (_) => _send(fromVoice: false),
+                  onSubmitted: (_) => _sendTextMessage(),
                 ),
               ),
               const SizedBox(width: 8),
               IconButton.filled(
-                onPressed: _sending ? null : () => _send(fromVoice: false),
+                onPressed: _thinking ? null : _sendTextMessage,
                 style: IconButton.styleFrom(
                   backgroundColor: MedTrustColors.violet,
                   minimumSize: const Size(48, 48),
                 ),
-                icon: _sending
+                icon: _thinking
                     ? const SizedBox(
                         width: 18,
                         height: 18,
