@@ -5,7 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/clinical_screens.dart';
 import 'screens/compare_screen.dart';
+import 'screens/scan_records_screen.dart';
+import 'screens/voice_chat_screen.dart';
 import 'services/medtrust_api.dart';
+import 'services/update_service.dart';
 import 'theme.dart';
 
 void main() {
@@ -47,12 +50,15 @@ class MedTrustShell extends StatefulWidget {
 class _MedTrustShellState extends State<MedTrustShell> {
   static const String defaultBackendUrl = 'https://medtrust-api-llvz.onrender.com';
 
-  int _tabIndex = 0; // 0 = Compare Meds (instant standalone), 1 = Home, 2 = Routine, 3 = Safety, 4 = Ask AI
+  // 0 = Compare, 1 = Scan (Rx & Labs), 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
+  int _tabIndex = 0;
+  int _refreshNonce = 0;
   bool _isBangla = false;
   final MedTrustApiClient _api = MedTrustApiClient(baseUrl: defaultBackendUrl);
   List<Map<String, dynamic>> _patients = [];
   Map<String, dynamic>? _activePatient;
   List<String> _providers = [];
+  AppUpdateInfo? _pendingUpdate;
 
   @override
   void initState() {
@@ -72,6 +78,85 @@ class _MedTrustShellState extends State<MedTrustShell> {
     if (effectiveUrl.isNotEmpty) {
       await _syncServer();
     }
+    _checkUpdatesSilently();
+  }
+
+  Future<void> _checkUpdatesSilently({bool showUpToDateToast = false}) async {
+    final info = await AppUpdateService.checkForUpdate(backendBaseUrl: _api.baseUrl);
+    if (!mounted) return;
+    if (info != null && info.hasUpdate) {
+      setState(() => _pendingUpdate = info);
+      _showUpdateDialog(info);
+    } else if (showUpToDateToast) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _isBangla
+                ? 'আপনি সর্বশেষ ভার্সন (v${AppUpdateService.currentVersion}) ব্যবহার করছেন!'
+                : 'You are already on the latest version (v${AppUpdateService.currentVersion})!',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showUpdateDialog(AppUpdateInfo info) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A0F30),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Row(
+          children: [
+            const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _isBangla ? 'নতুন আপডেট এসেছে!' : 'New Update Available!',
+                style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: MedTrustColors.emerald.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                'v${info.currentVersion}  →  v${info.latestVersion}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: MedTrustColors.emerald),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              info.releaseNotes,
+              style: const TextStyle(fontSize: 13, color: MedTrustColors.textSecondary, height: 1.45),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_isBangla ? 'পরে করব' : 'Later'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
+            onPressed: () {
+              Navigator.pop(ctx);
+              AppUpdateService.launchApkDownload(info.downloadUrl);
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: Text(_isBangla ? 'এখনই আপডেট করুন' : 'Update Now'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _syncServer() async {
@@ -83,7 +168,11 @@ class _MedTrustShellState extends State<MedTrustShell> {
         setState(() {
           _providers = List<String>.from(health['llm_providers'] as List? ?? []);
           _patients = list;
-          _activePatient = list.isNotEmpty ? list.first : null;
+          if (_activePatient != null && list.any((p) => p['id'] == _activePatient!['id'])) {
+            _activePatient = list.firstWhere((p) => p['id'] == _activePatient!['id']);
+          } else {
+            _activePatient = list.isNotEmpty ? list.first : null;
+          }
         });
       }
     } catch (_) {}
@@ -108,13 +197,23 @@ class _MedTrustShellState extends State<MedTrustShell> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'MedTrust Server & Preferences',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'MedTrust Server & Updates',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                    ),
+                  ),
+                  Text(
+                    'v${AppUpdateService.currentVersion}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
               const Text(
-                'Live MedEx Brand Comparison works standalone even without a server. Enter your Render / Railway / Local Wi-Fi MedTrust backend URL to unlock full AI RAG features.',
+                'Connected to your live MedTrust Cloud + Supabase backend. You can also check for app updates anytime below.',
                 style: TextStyle(fontSize: 12, color: MedTrustColors.textSecondary, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -122,7 +221,7 @@ class _MedTrustShellState extends State<MedTrustShell> {
                 controller: urlCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Backend API URL',
-                  hintText: 'https://medtrust-api.onrender.com',
+                  hintText: 'https://medtrust-api-llvz.onrender.com',
                 ),
                 keyboardType: TextInputType.url,
               ),
@@ -144,7 +243,7 @@ class _MedTrustShellState extends State<MedTrustShell> {
                                 final h = await tmp.checkHealth();
                                 final provs = (h['llm_providers'] as List? ?? []).join(', ');
                                 setSheet(() => statusMsg = h['ok'] == true
-                                    ? 'Connected! Active LLM failover: ${provs.isEmpty ? "Deterministic" : provs.toUpperCase()}'
+                                    ? 'Connected! AI Failover: ${provs.isEmpty ? "Deterministic" : provs.toUpperCase()}'
                                     : h['message']?.toString());
                               } catch (e) {
                                 setSheet(() => statusMsg = 'Connection failed: $e');
@@ -164,7 +263,7 @@ class _MedTrustShellState extends State<MedTrustShell> {
                         final cleaned = urlCtrl.text.trim();
                         await prefs.setString('medtrust_server_url', cleaned);
                         if (mounted) {
-                          setState(() => _api.baseUrl = cleaned);
+                          setState(() => _api.baseUrl = cleaned.isEmpty ? defaultBackendUrl : cleaned);
                         }
                         await _syncServer();
                         if (ctx.mounted) Navigator.pop(ctx);
@@ -173,6 +272,15 @@ class _MedTrustShellState extends State<MedTrustShell> {
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _checkUpdatesSilently(showUpToDateToast: true);
+                },
+                icon: const Icon(Icons.system_update_rounded, size: 18, color: MedTrustColors.emerald),
+                label: Text(_isBangla ? 'নতুন আপডেট চেক করুন' : 'Check for App Updates'),
               ),
             ],
           ),
@@ -241,8 +349,33 @@ class _MedTrustShellState extends State<MedTrustShell> {
       MediaQuery.paddingOf(context).bottom,
     );
     return ListView(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, 132 + sysBottom),
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 134 + sysBottom),
       children: [
+        if (_pendingUpdate != null && _pendingUpdate!.hasUpdate) ...[
+          GestureDetector(
+            onTap: () => _showUpdateDialog(_pendingUpdate!),
+            child: GlassCard(
+              tint: MedTrustColors.emerald.withValues(alpha: 0.18),
+              borderColor: MedTrustColors.emerald.withValues(alpha: 0.55),
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald, size: 26),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      bn
+                          ? 'নতুন আপডেট v${_pendingUpdate!.latestVersion} পাওয়া গেছে! আপডেট করতে ট্যাপ করুন।'
+                          : 'Update v${_pendingUpdate!.latestVersion} available! Tap to install.',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         GlassCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -267,9 +400,9 @@ class _MedTrustShellState extends State<MedTrustShell> {
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
                         ),
                         Text(
-                          _api.hasServer
-                              ? 'Cloud AI Connected (${_providers.isEmpty ? "Deterministic" : _providers.join(" → ").toUpperCase()})'
-                              : 'Standalone Native MedEx Engine Active',
+                          _providers.isNotEmpty
+                              ? 'Cloud AI + Supabase Live (${_providers.join(" → ").toUpperCase()})'
+                              : 'Live MedEx + Cloud Sync Ready',
                           style: const TextStyle(fontSize: 11, color: MedTrustColors.emerald),
                         ),
                       ],
@@ -283,15 +416,21 @@ class _MedTrustShellState extends State<MedTrustShell> {
                 runSpacing: 8,
                 children: [
                   FilledButton.icon(
-                    onPressed: () => setState(() => _tabIndex = 0),
+                    onPressed: () => setState(() => _tabIndex = 1),
                     style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                    icon: const Icon(Icons.compare_arrows_rounded, size: 18),
-                    label: Text(bn ? 'ওষুধ যাচাই (MedEx)' : 'Compare Meds'),
+                    icon: const Icon(Icons.camera_alt_rounded, size: 17),
+                    label: Text(bn ? 'প্রেসক্রিপশন/রিপোর্ট স্ক্যান' : 'Scan Rx / Lab'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () => setState(() => _tabIndex = 4),
+                    style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+                    icon: const Icon(Icons.record_voice_over_rounded, size: 17),
+                    label: Text(bn ? 'ভয়েস AI কথা বলুন' : 'Voice AI Talk'),
                   ),
                   OutlinedButton.icon(
-                    onPressed: _openSettingsSheet,
-                    icon: const Icon(Icons.cloud_outlined, size: 18),
-                    label: Text(bn ? 'সার্ভার সেটিংস' : 'Server Setup'),
+                    onPressed: () => setState(() => _tabIndex = 0),
+                    icon: const Icon(Icons.compare_arrows_rounded, size: 17),
+                    label: Text(bn ? 'ওষুধ যাচাই' : 'Compare Meds'),
                   ),
                 ],
               ),
@@ -324,7 +463,7 @@ class _MedTrustShellState extends State<MedTrustShell> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    bn ? 'কোনো প্রোফাইল নেই। শুরু করতে আপনার নিজের প্রোফাইল তৈরি করুন।' : 'No health profiles yet. Create your first profile to track prescriptions, daily schedules & safety audits.',
+                    bn ? 'কোনো প্রোফাইল নেই। শুরু করতে আপনার নিজের প্রোফাইল তৈরি করুন।' : 'No health profiles yet. Create your first profile to scan prescriptions, labs & chat with Voice AI.',
                     style: const TextStyle(color: MedTrustColors.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 12),
@@ -381,37 +520,39 @@ class _MedTrustShellState extends State<MedTrustShell> {
   Widget build(BuildContext context) {
     final pages = [
       CompareScreen(api: _api, isBangla: _isBangla),
+      ScanRecordsScreen(
+        api: _api,
+        activePatient: _activePatient,
+        isBangla: _isBangla,
+        onOpenSettings: _openSettingsSheet,
+        onGoHome: () => setState(() => _tabIndex = 2),
+        onRecordsUpdated: () => setState(() => _refreshNonce++),
+      ),
       _buildHomeTab(),
-      RoutineAndAuditScreen(
+      RoutineAndSafetyHub(
         api: _api,
         activePatient: _activePatient,
         isBangla: _isBangla,
-        showAuditMode: false,
+        refreshNonce: _refreshNonce,
         onOpenSettings: _openSettingsSheet,
-        onProfileChanged: _syncServer,
+        onGoHome: () => setState(() => _tabIndex = 2),
+        onGoScan: () => setState(() => _tabIndex = 1),
       ),
-      RoutineAndAuditScreen(
-        api: _api,
-        activePatient: _activePatient,
-        isBangla: _isBangla,
-        showAuditMode: true,
-        onOpenSettings: _openSettingsSheet,
-        onProfileChanged: _syncServer,
-      ),
-      CareAiScreen(
+      VoiceCareAiScreen(
         api: _api,
         activePatient: _activePatient,
         isBangla: _isBangla,
         onOpenSettings: _openSettingsSheet,
+        onGoHome: () => setState(() => _tabIndex = 2),
       ),
     ];
 
     final navItems = [
       (Icons.compare_arrows_rounded, _isBangla ? 'যাচাই' : 'Compare'),
+      (Icons.document_scanner_rounded, _isBangla ? 'স্ক্যান' : 'Scan'),
       (Icons.home_rounded, _isBangla ? 'হোম' : 'Home'),
-      (Icons.schedule_rounded, _isBangla ? 'রুটিন' : 'Routine'),
-      (Icons.verified_user_rounded, _isBangla ? 'সেফটি' : 'Safety'),
-      (Icons.chat_bubble_rounded, _isBangla ? 'এআই' : 'Ask AI'),
+      (Icons.verified_user_rounded, _isBangla ? 'সেফটি' : 'Care'),
+      (Icons.record_voice_over_rounded, _isBangla ? 'ভয়েস AI' : 'Voice AI'),
     ];
 
     return ObsidianGlassScaffold(
@@ -429,6 +570,12 @@ class _MedTrustShellState extends State<MedTrustShell> {
             ],
           ),
           actions: [
+            if (_pendingUpdate != null && _pendingUpdate!.hasUpdate)
+              IconButton(
+                tooltip: 'Update Available',
+                onPressed: () => _showUpdateDialog(_pendingUpdate!),
+                icon: const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
+              ),
             TextButton(
               onPressed: () async {
                 final next = !_isBangla;

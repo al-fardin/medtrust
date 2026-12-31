@@ -71,6 +71,16 @@ def create_app() -> FastAPI:
             "supabase_connected": SupabaseSyncService().is_configured(),
         }
 
+    @app.get("/api/app/version")
+    def app_version():
+        return {
+            "latest_version": "1.1.0",
+            "build_number": 4,
+            "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
+            "release_notes": "Voice-to-Voice AI Chat (Bangla & English), Smart Prescription & Lab Camera OCR Scanner, and Automatic In-App Update Alerts.",
+            "force_update": False,
+        }
+
     @app.get("/api/files/{filename}")
     def serve_uploaded_file(filename: str):
         # Strictly prevent path traversal, drive-letter escape (e.g. C:foo), and null-byte injection

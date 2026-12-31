@@ -1,0 +1,898 @@
+import 'dart:math' as math;
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import '../services/medtrust_api.dart';
+import '../theme.dart';
+import 'clinical_screens.dart';
+
+class ScanRecordsScreen extends StatefulWidget {
+  final MedTrustApiClient api;
+  final Map<String, dynamic>? activePatient;
+  final bool isBangla;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onGoHome;
+  final VoidCallback onRecordsUpdated;
+
+  const ScanRecordsScreen({
+    super.key,
+    required this.api,
+    required this.activePatient,
+    required this.isBangla,
+    required this.onOpenSettings,
+    required this.onGoHome,
+    required this.onRecordsUpdated,
+  });
+
+  @override
+  State<ScanRecordsScreen> createState() => _ScanRecordsScreenState();
+}
+
+class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
+  int _section = 0; // 0 = Prescriptions, 1 = Lab Reports
+  bool _loading = false;
+  bool _scanning = false;
+  String? _statusMsg;
+  String? _error;
+  List<Map<String, dynamic>> _prescriptions = [];
+  List<Map<String, dynamic>> _labs = [];
+  final ImagePicker _picker = ImagePicker();
+
+  static const _commonLabs = [
+    ('Serum Creatinine', 'CREATININE', 'mg/dL', 0.7, 1.3),
+    ('HbA1c', 'HBA1C', '%', 4.0, 5.6),
+    ('Fasting Blood Glucose', 'FBS', 'mmol/L', 3.9, 5.6),
+    ('Hemoglobin (Hb)', 'HEMOGLOBIN', 'g/dL', 12.0, 16.5),
+    ('Serum Potassium (K+)', 'POTASSIUM', 'mmol/L', 3.5, 5.1),
+    ('TSH (Thyroid)', 'TSH', 'mIU/L', 0.4, 4.0),
+    ('SGPT / ALT', 'ALT', 'U/L', 7.0, 56.0),
+    ('LDL Cholesterol', 'LDL', 'mg/dL', 0.0, 100.0),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAll();
+  }
+
+  @override
+  void didUpdateWidget(covariant ScanRecordsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activePatient?['id'] != widget.activePatient?['id'] ||
+        oldWidget.api.baseUrl != widget.api.baseUrl) {
+      _loadAll();
+    }
+  }
+
+  Future<void> _loadAll() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (!widget.api.hasServer || pid == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await Future.wait([
+        widget.api.listPrescriptions(pid),
+        widget.api.listLabs(pid),
+      ]);
+      if (mounted) {
+        setState(() {
+          _prescriptions = res[0];
+          _labs = res[1];
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _scanPrescription(ImageSource source) async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (pid == null) return;
+    try {
+      final picked = await _picker.pickImage(source: source, imageQuality: 82, maxWidth: 1800);
+      if (picked == null) return;
+      setState(() {
+        _scanning = true;
+        _error = null;
+        _statusMsg = widget.isBangla
+            ? 'AI Vision দিয়ে প্রেসক্রিপশন পড়া হচ্ছে...'
+            : 'Reading handwritten prescription with AI Vision...';
+      });
+      final extracted = await widget.api.uploadPrescriptionPhoto(patientId: pid, filePath: picked.path);
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _statusMsg = null;
+      });
+      await _showVerifyRxSheet(extracted);
+      await _loadAll();
+      widget.onRecordsUpdated();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _statusMsg = null;
+          _error = 'Scan error: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _scanLabReport(ImageSource source) async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (pid == null) return;
+    try {
+      final picked = await _picker.pickImage(source: source, imageQuality: 82, maxWidth: 1800);
+      if (picked == null) return;
+      setState(() {
+        _scanning = true;
+        _error = null;
+        _statusMsg = widget.isBangla
+            ? 'AI Vision দিয়ে ল্যাব রিপোর্ট বিশ্লেষণ হচ্ছে...'
+            : 'Extracting lab biomarkers with AI Vision...';
+      });
+      final extracted = await widget.api.uploadLabPhoto(patientId: pid, filePath: picked.path);
+      if (!mounted) return;
+      setState(() {
+        _scanning = false;
+        _statusMsg = null;
+      });
+      await _showVerifyLabSheet(extracted);
+      await _loadAll();
+      widget.onRecordsUpdated();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _statusMsg = null;
+          _error = 'Lab scan error: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _showVerifyRxSheet(Map<String, dynamic> rx) async {
+    final doctorCtrl = TextEditingController(text: rx['doctor_name']?.toString() ?? 'Attending Physician');
+    var recordMode = rx['record_mode']?.toString() ?? 'active_current';
+    final meds = List<Map<String, dynamic>>.from(
+      (rx['medications'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF140B24),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  widget.isBangla ? 'স্ক্যান করা প্রেসক্রিপশন যাচাই করুন' : 'Review & Verify Scanned Rx',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  meds.isEmpty
+                      ? 'No medicines auto-detected — add manually below or verify.'
+                      : 'AI detected ${meds.length} medicine(s). Confirm active vs past and tap Verify & Save.',
+                  style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(controller: doctorCtrl, decoration: const InputDecoration(labelText: 'Doctor Name')),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: recordMode,
+                  dropdownColor: const Color(0xFF1A0F30),
+                  decoration: const InputDecoration(labelText: 'Prescription Mode'),
+                  items: const [
+                    DropdownMenuItem(value: 'active_current', child: Text('Active Current Treatment')),
+                    DropdownMenuItem(value: 'historical_archive', child: Text('Past / Historical Archive')),
+                  ],
+                  onChanged: (v) => setSheet(() => recordMode = v ?? 'active_current'),
+                ),
+                const SizedBox(height: 12),
+                for (var i = 0; i < meds.length; i++)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${meds[i]['brand_name'] ?? ''} ${meds[i]['strength_label'] ?? ''}'.trim(),
+                                style: const TextStyle(fontWeight: FontWeight.w800, color: Colors.white),
+                              ),
+                              Text(
+                                '${meds[i]['frequency_pattern'] ?? '1+0+0'} • ${meds[i]['meal_relation'] ?? 'after_meal'}',
+                                style: const TextStyle(fontSize: 11, color: MedTrustColors.violetLight),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: MedTrustColors.rose, size: 20),
+                          onPressed: () => setSheet(() => meds.removeAt(i)),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          setSheet(() => saving = true);
+                          try {
+                            await widget.api.verifyPrescription(
+                              rxId: rx['id'].toString(),
+                              doctorName: doctorCtrl.text.trim(),
+                              recordMode: recordMode,
+                              medications: meds
+                                  .map((m) => {
+                                        'id': m['id'],
+                                        'brand_name': m['brand_name'] ?? '',
+                                        'strength_label': m['strength_label'] ?? '',
+                                        'frequency_pattern': m['frequency_pattern'] ?? '1+0+0',
+                                        'meal_relation': m['meal_relation'] ?? 'after_meal',
+                                        'med_course_type': m['med_course_type'] ?? 'chronic_ongoing',
+                                        'status': recordMode == 'historical_archive' ? 'historical' : 'active',
+                                      })
+                                  .toList(),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } finally {
+                            if (ctx.mounted) setSheet(() => saving = false);
+                          }
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MedTrustColors.emerald,
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  icon: const Icon(Icons.verified_rounded),
+                  label: Text(
+                    saving ? 'Saving...' : (widget.isBangla ? 'যাচাই ও সেভ করুন' : 'Verify & Save to Profile'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showVerifyLabSheet(Map<String, dynamic> rep) async {
+    final labCtrl = TextEditingController(text: rep['lab_name']?.toString() ?? 'Diagnostic Lab');
+    final bms = List<Map<String, dynamic>>.from(
+      (rep['biomarkers'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+    );
+    bool saving = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF140B24),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  widget.isBangla ? 'ল্যাব রিপোর্ট যাচাই করুন' : 'Review & Verify Lab Report',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                ),
+                const SizedBox(height: 10),
+                TextField(controller: labCtrl, decoration: const InputDecoration(labelText: 'Diagnostic Center / Lab Name')),
+                const SizedBox(height: 12),
+                for (var i = 0; i < bms.length; i++)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(bms[i]['test_name']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+                              Text(
+                                '${bms[i]['value_numeric'] ?? bms[i]['value_text'] ?? ''} ${bms[i]['unit'] ?? ''} (${bms[i]['status'] ?? 'normal'})',
+                                style: const TextStyle(fontSize: 12, color: MedTrustColors.sky),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, color: MedTrustColors.rose, size: 20),
+                          onPressed: () => setSheet(() => bms.removeAt(i)),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          setSheet(() => saving = true);
+                          try {
+                            await widget.api.verifyLab(
+                              reportId: rep['id'].toString(),
+                              labName: labCtrl.text.trim(),
+                              biomarkers: bms
+                                  .map((b) => {
+                                        'test_name': b['test_name'] ?? '',
+                                        'canonical_code': b['canonical_code'] ?? '',
+                                        'value_numeric': b['value_numeric'],
+                                        'value_text': (b['value_text'] ?? b['value_numeric'] ?? '').toString(),
+                                        'unit': b['unit'] ?? '',
+                                        'ref_low': b['ref_low'],
+                                        'ref_high': b['ref_high'],
+                                      })
+                                  .toList(),
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } finally {
+                            if (ctx.mounted) setSheet(() => saving = false);
+                          }
+                        },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MedTrustColors.emerald,
+                    foregroundColor: Colors.black,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  icon: const Icon(Icons.verified_rounded),
+                  label: Text(
+                    saving ? 'Saving...' : (widget.isBangla ? 'যাচাই ও সেভ করুন' : 'Verify & Save Report'),
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showManualRxDialog() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (pid == null) return;
+    final docCtrl = TextEditingController();
+    final brandCtrl = TextEditingController();
+    final strCtrl = TextEditingController();
+    final freqCtrl = TextEditingController(text: '1+0+1');
+    var meal = 'after_meal';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A0F30),
+        title: Text(widget.isBangla ? 'ম্যানুয়াল ওষুধ যোগ করুন' : 'Add Prescription Manually'),
+        content: StatefulBuilder(
+          builder: (ctx, setModal) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: docCtrl, decoration: const InputDecoration(hintText: 'Doctor Name (optional)')),
+                const SizedBox(height: 8),
+                TextField(controller: brandCtrl, decoration: const InputDecoration(hintText: 'Medicine Brand (e.g., Seclo, Bizoran)')),
+                const SizedBox(height: 8),
+                TextField(controller: strCtrl, decoration: const InputDecoration(hintText: 'Strength (e.g., 20mg, 5/20mg)')),
+                const SizedBox(height: 8),
+                TextField(controller: freqCtrl, decoration: const InputDecoration(hintText: 'Dose (e.g., 1+0+1, 1+0+0)')),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: meal,
+                  dropdownColor: const Color(0xFF1A0F30),
+                  items: const [
+                    DropdownMenuItem(value: 'before_meal', child: Text('Before Food')),
+                    DropdownMenuItem(value: 'after_meal', child: Text('After Food')),
+                    DropdownMenuItem(value: 'empty_stomach', child: Text('Empty Stomach')),
+                    DropdownMenuItem(value: 'bedtime', child: Text('Bedtime')),
+                  ],
+                  onChanged: (v) => setModal(() => meal = v ?? 'after_meal'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              if (brandCtrl.text.trim().isEmpty) return;
+              await widget.api.addQuickPrescription(
+                patientId: pid,
+                doctorName: docCtrl.text.trim(),
+                brandName: brandCtrl.text.trim(),
+                strength: strCtrl.text.trim(),
+                frequency: freqCtrl.text.trim().isEmpty ? '1+0+0' : freqCtrl.text.trim(),
+                mealRelation: meal,
+              );
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _loadAll();
+      widget.onRecordsUpdated();
+    }
+  }
+
+  Future<void> _showManualLabDialog() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (pid == null) return;
+    final labCtrl = TextEditingController();
+    final valCtrl = TextEditingController();
+    var selected = _commonLabs.first;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A0F30),
+        title: Text(widget.isBangla ? 'ল্যাব টেস্ট যোগ করুন' : 'Add Lab Biomarker'),
+        content: StatefulBuilder(
+          builder: (ctx, setModal) => SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: labCtrl, decoration: const InputDecoration(hintText: 'Diagnostic Center (optional)')),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  initialValue: _commonLabs.indexOf(selected),
+                  dropdownColor: const Color(0xFF1A0F30),
+                  items: List.generate(
+                    _commonLabs.length,
+                    (i) => DropdownMenuItem(value: i, child: Text('${_commonLabs[i].$1} (${_commonLabs[i].$3})')),
+                  ),
+                  onChanged: (idx) => setModal(() => selected = _commonLabs[idx ?? 0]),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: valCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    hintText: 'Value (${selected.$3}, Ref ${selected.$4}-${selected.$5})',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              final numVal = double.tryParse(valCtrl.text.trim());
+              if (numVal == null) return;
+              await widget.api.addManualLab(
+                patientId: pid,
+                labName: labCtrl.text.trim(),
+                reportType: selected.$1,
+                biomarkers: [
+                  {
+                    'test_name': selected.$1,
+                    'canonical_code': selected.$2,
+                    'value_numeric': numVal,
+                    'value_text': numVal.toString(),
+                    'unit': selected.$3,
+                    'ref_low': selected.$4,
+                    'ref_high': selected.$5,
+                  }
+                ],
+              );
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _loadAll();
+      widget.onRecordsUpdated();
+    }
+  }
+
+  Color _bmColor(String status) {
+    if (status == 'critical') return MedTrustColors.rose;
+    if (status == 'high' || status == 'low') return MedTrustColors.amber;
+    return MedTrustColors.emerald;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bn = widget.isBangla;
+    final sysBottom = math.max(
+      MediaQuery.viewPaddingOf(context).bottom,
+      MediaQuery.paddingOf(context).bottom,
+    );
+
+    if (!widget.api.hasServer) {
+      return ListView(
+        padding: EdgeInsets.fromLTRB(16, 12, 16, 134 + sysBottom),
+        children: [CloudNoticeCard(onOpenSettings: widget.onOpenSettings, isBangla: bn)],
+      );
+    }
+
+    if (widget.activePatient == null) {
+      return Padding(
+        padding: const EdgeInsets.all(20),
+        child: Center(
+          child: GlassCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.document_scanner_rounded, size: 42, color: MedTrustColors.violetLight),
+                const SizedBox(height: 10),
+                Text(
+                  bn ? 'প্রেসক্রিপশন ও ল্যাব রিপোর্ট স্ক্যান করতে আগে হোম থেকে একটি প্রোফাইল তৈরি করুন।' : 'Create your personal profile in Home first to scan prescriptions and lab reports.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: MedTrustColors.textSecondary, height: 1.4),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: widget.onGoHome,
+                  style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
+                  child: Text(bn ? 'হোমে যান' : 'Go to Home'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 8, 16, 134 + sysBottom),
+      children: [
+        Text(
+          bn ? 'স্মার্ট স্ক্যান ও মেডিকেল রেকর্ড' : 'Smart Scan & Health Records',
+          style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800, color: Colors.white),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          bn
+              ? 'ক্যামেরা দিয়ে প্রেসক্রিপশন বা ল্যাব রিপোর্টের ছবি তুলুন — AI নিজে থেকেই ওষুধ ও টেস্ট রিপোর্ট পড়ে সেভ করবে!'
+              : 'Snap a photo of any handwritten prescription or lab report — AI Vision extracts medicines & lab markers automatically.',
+          style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+
+        // Segmented Pill Switcher (Prescriptions | Lab Reports)
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.30),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _section = 0),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _section == 0 ? MedTrustColors.violet : Colors.transparent,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Text(
+                      bn ? 'প্রেসক্রিপশন (${_prescriptions.length})' : 'Prescriptions (${_prescriptions.length})',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: _section == 0 ? Colors.white : MedTrustColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _section = 1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _section == 1 ? MedTrustColors.sky : Colors.transparent,
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: Text(
+                      bn ? 'ল্যাব রিপোর্ট (${_labs.length})' : 'Lab Reports (${_labs.length})',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: _section == 1 ? Colors.black : MedTrustColors.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Smart Camera + Gallery + Manual Studio Card
+        GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _scanning
+                          ? null
+                          : () => _section == 0
+                              ? _scanPrescription(ImageSource.camera)
+                              : _scanLabReport(ImageSource.camera),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _section == 0 ? MedTrustColors.violet : MedTrustColors.sky,
+                        foregroundColor: _section == 0 ? Colors.white : Colors.black,
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                      ),
+                      icon: const Icon(Icons.camera_alt_rounded, size: 19),
+                      label: Text(
+                        bn ? 'ক্যামেরা স্ক্যান' : 'Camera Scan',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _scanning
+                          ? null
+                          : () => _section == 0
+                              ? _scanPrescription(ImageSource.gallery)
+                              : _scanLabReport(ImageSource.gallery),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                      ),
+                      icon: const Icon(Icons.photo_library_rounded, size: 19),
+                      label: Text(bn ? 'গ্যালারি' : 'Gallery', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: _scanning ? null : () => _section == 0 ? _showManualRxDialog() : _showManualLabDialog(),
+                icon: const Icon(Icons.edit_note_rounded, size: 18),
+                label: Text(
+                  _section == 0
+                      ? (bn ? '+ ম্যানুয়ালি ওষুধ লিখুন' : '+ Add Prescription Manually')
+                      : (bn ? '+ ম্যানুয়ালি ল্যাব রিপোর্ট যোগ করুন' : '+ Add Lab Biomarker Manually'),
+                ),
+              ),
+              if (_scanning && _statusMsg != null) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: MedTrustColors.violetLight)),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(_statusMsg!, style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight))),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+
+        if (_error != null) ...[
+          const SizedBox(height: 10),
+          GlassCard(
+            tint: MedTrustColors.rose.withValues(alpha: 0.16),
+            borderColor: MedTrustColors.rose.withValues(alpha: 0.45),
+            child: Text(_error!, style: const TextStyle(color: Colors.white, fontSize: 12)),
+          ),
+        ],
+        const SizedBox(height: 14),
+
+        if (_loading)
+          const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(color: MedTrustColors.violet)))
+        else if (_section == 0) ...[
+          if (_prescriptions.isEmpty)
+            GlassCard(
+              child: Text(
+                bn ? 'এখনো কোনো প্রেসক্রিপশন যোগ করা হয়নি। উপরে ক্যামেরা স্ক্যান ব্যবহার করুন!' : 'No prescriptions yet. Tap Camera Scan or Gallery above to scan your first prescription!',
+                style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13),
+              ),
+            )
+          else
+            for (final rx in _prescriptions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GlassCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              rx['doctor_name']?.toString() ?? 'Prescription',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: (rx['verification_status'] == 'verified' ? MedTrustColors.emerald : MedTrustColors.amber)
+                                  .withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              rx['verification_status'] == 'verified' ? 'Verified' : 'Pending Review',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: rx['verification_status'] == 'verified' ? MedTrustColors.emerald : MedTrustColors.amber,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${rx['prescribed_date'] ?? ''} • ${rx['record_mode'] == 'historical_archive' ? 'Past Archive' : 'Active'}',
+                        style: const TextStyle(fontSize: 11, color: MedTrustColors.textMuted),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: (rx['medications'] as List? ?? [])
+                            .map((m) => Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.08),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    '${m['brand_name']} ${m['strength_label'] ?? ''} (${m['frequency_pattern'] ?? ''})'.trim(),
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white),
+                                  ),
+                                ))
+                            .toList(),
+                      ),
+                      if (rx['verification_status'] != 'verified') ...[
+                        const SizedBox(height: 10),
+                        FilledButton(
+                          onPressed: () async {
+                            await _showVerifyRxSheet(rx);
+                            await _loadAll();
+                            widget.onRecordsUpdated();
+                          },
+                          style: FilledButton.styleFrom(backgroundColor: MedTrustColors.amber, foregroundColor: Colors.black),
+                          child: const Text('Review & Verify Now', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+        ] else ...[
+          if (_labs.isEmpty)
+            GlassCard(
+              child: Text(
+                bn ? 'এখনো কোনো ল্যাব রিপোর্ট যোগ করা হয়নি। উপরে ক্যামেরা স্ক্যান দিয়ে রিপোর্টের ছবি তুলুন!' : 'No lab reports yet. Scan a diagnostic report photo or add key lab values above.',
+                style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13),
+              ),
+            )
+          else
+            for (final rep in _labs)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: GlassCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              rep['lab_name']?.toString() ?? 'Lab Report',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                            ),
+                          ),
+                          Text(rep['report_date']?.toString() ?? '', style: const TextStyle(fontSize: 11, color: MedTrustColors.textMuted)),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      for (final bm in (rep['biomarkers'] as List? ?? []))
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _bmColor((bm['status'] ?? 'normal').toString()).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: _bmColor((bm['status'] ?? 'normal').toString()).withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      bm['test_name']?.toString() ?? '',
+                                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${bm['value_numeric'] ?? bm['value_text'] ?? ''} ${bm['unit'] ?? ''}',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      color: _bmColor((bm['status'] ?? 'normal').toString()),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                (bn ? bm['plain_bn'] : bm['plain_en'])?.toString() ?? '',
+                                style: const TextStyle(fontSize: 11, color: MedTrustColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (rep['verification_status'] != 'verified')
+                        FilledButton(
+                          onPressed: () async {
+                            await _showVerifyLabSheet(rep);
+                            await _loadAll();
+                            widget.onRecordsUpdated();
+                          },
+                          style: FilledButton.styleFrom(backgroundColor: MedTrustColors.amber, foregroundColor: Colors.black),
+                          child: const Text('Review & Verify Lab', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ],
+    );
+  }
+}
