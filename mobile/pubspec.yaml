@@ -1,7 +1,7 @@
 name: medtrust_mobile
 description: "MedTrust — Native Flutter Healthcare & Medication Companion with Neural Voice AI, Smart OCR & Live MedEx"
 publish_to: 'none'
-version: 1.4.0+8
+version: 1.4.1+9
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

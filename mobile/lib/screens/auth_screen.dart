@@ -6,6 +6,8 @@ class AuthScreen extends StatefulWidget {
   final MedTrustApiClient api;
   final bool isBangla;
   final VoidCallback onToggleLanguage;
+  final String? lockedFeatureLabel;
+  final VoidCallback? onClose;
   final void Function({
     required String token,
     required Map<String, dynamic> user,
@@ -17,6 +19,8 @@ class AuthScreen extends StatefulWidget {
     required this.api,
     required this.isBangla,
     required this.onToggleLanguage,
+    this.lockedFeatureLabel,
+    this.onClose,
     required this.onAuthenticated,
   });
 
@@ -128,8 +132,19 @@ class _AuthScreenState extends State<AuthScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
+                        if (widget.onClose != null)
+                          TextButton.icon(
+                            onPressed: _busy ? null : widget.onClose,
+                            icon: const Icon(Icons.arrow_back_rounded, size: 18, color: Colors.white),
+                            label: Text(
+                              bn ? 'ওষুধ যাচাইয়ে ফিরুন' : 'Back to Compare',
+                              style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          )
+                        else
+                          const SizedBox.shrink(),
                         TextButton(
                           onPressed: widget.onToggleLanguage,
                           child: Container(
@@ -147,6 +162,31 @@ class _AuthScreenState extends State<AuthScreen> {
                         ),
                       ],
                     ),
+                    if (widget.lockedFeatureLabel != null && widget.lockedFeatureLabel!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: MedTrustColors.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: MedTrustColors.amber.withValues(alpha: 0.45)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.lock_outline_rounded, size: 18, color: MedTrustColors.amber),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                bn
+                                    ? '${widget.lockedFeatureLabel} ব্যবহার করতে অ্যাকাউন্ট লগইন বা তৈরি করা আবশ্যক।'
+                                    : 'An account is required to access ${widget.lockedFeatureLabel}.',
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
 
                     // Brand Hero Emblem

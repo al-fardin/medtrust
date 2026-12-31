@@ -78,11 +78,11 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.4.0",
-            "build_number": 8,
+            "latest_version": "1.4.1",
+            "build_number": 9,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
             "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Added Account Creation & Login at startup (strict per-user privacy), Profile-Wise Prescription/Lab Scanning & Document Gallery with zoom viewer, and AI Chat New/Clear/Previous History system.",
+            "release_notes": "Instant Medicine Brand Compare without login/signup! All other personal features (Scan & Gallery, Profiles, Routine/Safety, Voice AI Chat) strictly require an account.",
             "force_update": False,
         }
 

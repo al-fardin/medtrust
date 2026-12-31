@@ -52,8 +52,8 @@ class MedTrustShell extends StatefulWidget {
 class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserver {
   static const String defaultBackendUrl = 'https://medtrust-api-llvz.onrender.com';
 
-  // 0 = Compare, 1 = Scan & Gallery, 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
-  int _tabIndex = 2;
+  // 0 = Compare (Public, no login needed), 1 = Scan & Gallery, 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
+  int _tabIndex = 0;
   int _refreshNonce = 0;
   bool _isBangla = false;
   bool _booting = true;
@@ -115,6 +115,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         _api.authToken = savedToken;
         _isBangla = savedBn;
         _currentUser = cachedUser;
+        _tabIndex = (savedToken != null && savedToken.isNotEmpty) ? 2 : 0;
         _booting = false;
       });
     }
@@ -128,6 +129,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     required String token,
     required Map<String, dynamic> user,
     required List<Map<String, dynamic>> patients,
+    int? targetTabIndex,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('medtrust_auth_token', token);
@@ -142,11 +144,56 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         _currentUser = user;
         _patients = patients;
         _activePatient = firstPat;
-        _tabIndex = 2;
+        _tabIndex = targetTabIndex ?? 2;
         _refreshNonce++;
       });
     }
     await _syncServer(preferredPatientId: firstPat?['id']?.toString());
+  }
+
+  Future<void> _openAuthGate({int? targetTabIndex, String? featureLabel}) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (routeCtx) => StatefulBuilder(
+          builder: (routeCtx, setRoute) => AuthScreen(
+            api: _api,
+            isBangla: _isBangla,
+            lockedFeatureLabel: featureLabel,
+            onClose: () => Navigator.of(routeCtx).pop(),
+            onToggleLanguage: () async {
+              final next = !_isBangla;
+              setState(() => _isBangla = next);
+              setRoute(() {});
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('medtrust_bn', next);
+            },
+            onAuthenticated: ({required token, required user, required patients}) async {
+              Navigator.of(routeCtx).pop();
+              await _onAuthenticated(
+                token: token,
+                user: user,
+                patients: patients,
+                targetTabIndex: targetTabIndex,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _onSelectTab(int index) {
+    // Tab 0 (Medicine Compare) is 100% open without login/signup!
+    // Every other feature (Scan & Gallery, Home/Profiles, Care/Safety, Voice AI) strictly requires an account.
+    if (index != 0 && !_api.isAuthenticated) {
+      final labels = _isBangla
+          ? ['যাচাই', 'প্রেসক্রিপশন স্ক্যান ও গ্যালারি', 'প্রোফাইল ও হোম', 'সেফটি ও রুটিন', 'ভয়েস AI চ্যাট']
+          : ['Compare', 'Scan & Document Gallery', 'Health Profiles', 'Routine & Safety', 'Voice AI Assistant'];
+      _openAuthGate(targetTabIndex: index, featureLabel: labels[index]);
+      return;
+    }
+    setState(() => _tabIndex = index);
   }
 
   Future<void> _logout() async {
@@ -160,7 +207,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         _currentUser = null;
         _patients = [];
         _activePatient = null;
-        _tabIndex = 2;
+        _tabIndex = 0; // Return cleanly to public Compare Medicines tab
         _refreshNonce++;
       });
     }
@@ -858,49 +905,46 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       );
     }
 
-    // Mandatory Startup Login / Account Creation Gate so every user has isolated private data!
-    if (!_api.isAuthenticated) {
-      return AuthScreen(
-        api: _api,
-        isBangla: _isBangla,
-        onToggleLanguage: () async {
-          final next = !_isBangla;
-          setState(() => _isBangla = next);
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool('medtrust_bn', next);
-        },
-        onAuthenticated: _onAuthenticated,
-      );
-    }
+    final isAuthed = _api.isAuthenticated;
+    final effectiveTab = isAuthed ? _tabIndex : 0;
 
     final pages = [
       CompareScreen(api: _api, isBangla: _isBangla),
-      ScanRecordsScreen(
-        api: _api,
-        activePatient: _activePatient,
-        isBangla: _isBangla,
-        onOpenSettings: _openSettingsSheet,
-        onGoHome: () => setState(() => _tabIndex = 2),
-        onRecordsUpdated: () => setState(() => _refreshNonce++),
-        onSwitchProfile: _showProfileSwitcherSheet,
-      ),
-      _buildHomeTab(),
-      RoutineAndSafetyHub(
-        api: _api,
-        activePatient: _activePatient,
-        isBangla: _isBangla,
-        refreshNonce: _refreshNonce,
-        onOpenSettings: _openSettingsSheet,
-        onGoHome: () => setState(() => _tabIndex = 2),
-        onGoScan: () => setState(() => _tabIndex = 1),
-      ),
-      VoiceCareAiScreen(
-        api: _api,
-        activePatient: _activePatient,
-        isBangla: _isBangla,
-        onOpenSettings: _openSettingsSheet,
-        onGoHome: () => setState(() => _tabIndex = 2),
-      ),
+      if (isAuthed)
+        ScanRecordsScreen(
+          api: _api,
+          activePatient: _activePatient,
+          isBangla: _isBangla,
+          onOpenSettings: _openSettingsSheet,
+          onGoHome: () => _onSelectTab(2),
+          onRecordsUpdated: () => setState(() => _refreshNonce++),
+          onSwitchProfile: _showProfileSwitcherSheet,
+        )
+      else
+        const SizedBox.shrink(),
+      if (isAuthed) _buildHomeTab() else const SizedBox.shrink(),
+      if (isAuthed)
+        RoutineAndSafetyHub(
+          api: _api,
+          activePatient: _activePatient,
+          isBangla: _isBangla,
+          refreshNonce: _refreshNonce,
+          onOpenSettings: _openSettingsSheet,
+          onGoHome: () => _onSelectTab(2),
+          onGoScan: () => _onSelectTab(1),
+        )
+      else
+        const SizedBox.shrink(),
+      if (isAuthed)
+        VoiceCareAiScreen(
+          api: _api,
+          activePatient: _activePatient,
+          isBangla: _isBangla,
+          onOpenSettings: _openSettingsSheet,
+          onGoHome: () => _onSelectTab(2),
+        )
+      else
+        const SizedBox.shrink(),
     ];
 
     final navItems = [
@@ -911,7 +955,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       (Icons.record_voice_over_rounded, _isBangla ? 'ভয়েস AI' : 'Voice AI'),
     ];
 
-    final activeName = _activePatient?['name']?.toString() ?? '';
+    final activeName = isAuthed ? (_activePatient?['name']?.toString() ?? '') : '';
 
     return ObsidianGlassScaffold(
       child: Scaffold(
@@ -964,6 +1008,25 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 onPressed: () => _showUpdateDialog(_pendingUpdate!),
                 icon: const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
               ),
+            if (!isAuthed)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: FilledButton.icon(
+                  onPressed: () => _openAuthGate(targetTabIndex: 2),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: MedTrustColors.violet,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                  ),
+                  icon: const Icon(Icons.login_rounded, size: 15),
+                  label: Text(
+                    _isBangla ? 'লগইন' : 'Sign In',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
             TextButton(
               onPressed: () async {
                 final next = !_isBangla;
@@ -984,14 +1047,15 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Account & Settings',
-              onPressed: _openSettingsSheet,
-              icon: const Icon(Icons.account_circle_outlined, color: MedTrustColors.violetLight),
-            ),
+            if (isAuthed)
+              IconButton(
+                tooltip: 'Account & Settings',
+                onPressed: _openSettingsSheet,
+                icon: const Icon(Icons.account_circle_outlined, color: MedTrustColors.violetLight),
+              ),
           ],
         ),
-        body: IndexedStack(index: _tabIndex, children: pages),
+        body: IndexedStack(index: effectiveTab, children: pages),
         bottomNavigationBar: Builder(
           builder: (ctx) {
             final sysBottom = math.max(
@@ -1021,19 +1085,35 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: List.generate(navItems.length, (i) {
-                        final active = _tabIndex == i;
+                        final active = effectiveTab == i;
+                        final locked = !isAuthed && i != 0;
                         return InkWell(
                           borderRadius: BorderRadius.circular(24),
-                          onTap: () => setState(() => _tabIndex = i),
+                          onTap: () => _onSelectTab(i),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  navItems[i].$1,
-                                  size: 22,
-                                  color: active ? MedTrustColors.violetLight : MedTrustColors.textMuted,
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Icon(
+                                      navItems[i].$1,
+                                      size: 22,
+                                      color: active ? MedTrustColors.violetLight : MedTrustColors.textMuted,
+                                    ),
+                                    if (locked)
+                                      const Positioned(
+                                        right: -5,
+                                        top: -3,
+                                        child: Icon(
+                                          Icons.lock_rounded,
+                                          size: 11,
+                                          color: MedTrustColors.amber,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
