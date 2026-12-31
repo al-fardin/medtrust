@@ -3,10 +3,11 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from pathlib import Path
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.config import get_uploads_dir
 from app.db import get_conn
 from app.schemas import LabVerifyIn, ManualLabCreate
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.extractors import extract_lab_from_upload
 from app.services.formulary import resolve_biomarker_meta
 from app.services.kb_manager import KBManager
@@ -68,9 +69,10 @@ def _load_report(conn, rep_id: str) -> dict:
 
 
 @router.get("")
-def list_lab_reports(patient_id: str):
+def list_lab_reports(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
+        assert_patient_access(conn, patient_id, user)
         rows = conn.execute(
             "SELECT id FROM lab_reports WHERE patient_id = ? ORDER BY report_date DESC, created_at DESC",
             (patient_id,),
@@ -81,11 +83,14 @@ def list_lab_reports(patient_id: str):
 
 
 @router.post("/extract")
-async def extract_lab_report(patient_id: str = Form(...), file: UploadFile = File(...)):
+async def extract_lab_report(
+    patient_id: str = Form(...),
+    file: UploadFile = File(...),
+    user: dict | None = Depends(get_optional_user),
+):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, patient_id, user)
         raw_bytes = await file.read()
         if len(raw_bytes) > 15 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="File too large (max 15 MB)")
@@ -123,11 +128,10 @@ async def extract_lab_report(patient_id: str = Form(...), file: UploadFile = Fil
 
 
 @router.post("/manual")
-def create_manual_lab(payload: ManualLabCreate):
+def create_manual_lab(payload: ManualLabCreate, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (payload.patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, payload.patient_id, user)
         rep_id = f"lab-{uuid.uuid4().hex[:10]}"
         conn.execute(
             """INSERT INTO lab_reports (id, patient_id, lab_name, report_date, report_type, verification_status)
@@ -158,13 +162,14 @@ def create_manual_lab(payload: ManualLabCreate):
 
 
 @router.post("/{rep_id}/verify")
-def verify_lab_report(rep_id: str, payload: LabVerifyIn):
+def verify_lab_report(rep_id: str, payload: LabVerifyIn, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
         rep = conn.execute("SELECT * FROM lab_reports WHERE id = ?", (rep_id,)).fetchone()
         if not rep:
             raise HTTPException(status_code=404, detail="Lab report not found")
         patient_id = rep["patient_id"]
+        assert_patient_access(conn, patient_id, user)
         lab_name = payload.lab_name or rep["lab_name"]
         rep_date = payload.report_date or rep["report_date"]
         rep_type = payload.report_type or rep["report_type"]
@@ -207,12 +212,10 @@ def verify_lab_report(rep_id: str, payload: LabVerifyIn):
 
 
 @router.get("/{patient_id}/trends")
-def get_lab_trends(patient_id: str):
+def get_lab_trends(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        p = conn.execute("SELECT age, is_pregnant, is_lactating FROM patients WHERE id = ?", (patient_id,)).fetchone()
-        if not p:
-            raise HTTPException(status_code=404, detail="Patient not found")
+        p = assert_patient_access(conn, patient_id, user)
         pop_notice = None
         if p["age"] < 18:
             pop_notice = "Pediatric profile (<18y): Standard adult lab reference bands shown below do not replace pediatric age-adjusted ranges."
@@ -270,13 +273,14 @@ def get_lab_trends(patient_id: str):
 
 
 @router.delete("/{rep_id}")
-def delete_lab_report(rep_id: str):
+def delete_lab_report(rep_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
         rep = conn.execute("SELECT patient_id, raw_file_path FROM lab_reports WHERE id = ?", (rep_id,)).fetchone()
         if not rep:
             raise HTTPException(status_code=404, detail="Lab report not found")
         patient_id = rep["patient_id"]
+        assert_patient_access(conn, patient_id, user)
         if rep["raw_file_path"]:
             p = Path(rep["raw_file_path"])
             if p.exists() and p.is_file():

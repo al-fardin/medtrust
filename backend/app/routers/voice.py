@@ -4,9 +4,11 @@ import json
 import re
 import time
 import uuid
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from app.db import get_conn
+from app.routers.chat import ensure_chat_session
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.clinical_rules import run_deterministic_audit, scan_emergency_red_flags
 from app.services.formulary import FormularyResolver
 from app.services.openai_client import OpenAIService
@@ -59,7 +61,7 @@ class TTSRequest(BaseModel):
     voice_preset: str = "nabanita"
 
 
-def _load_fast_patient_snapshot(conn, patient_id: str) -> dict | None:
+def _load_fast_patient_snapshot(conn, patient_id: str, session_id: str | None = None) -> dict | None:
     p_row = conn.execute("SELECT * FROM patients WHERE id = ?", (patient_id,)).fetchone()
     if not p_row:
         return None
@@ -104,10 +106,13 @@ def _load_fast_patient_snapshot(conn, patient_id: str) -> dict | None:
             (patient_id,),
         ).fetchall()
     ]
-    hist = conn.execute(
-        "SELECT role, content FROM chat_messages WHERE patient_id = ? ORDER BY created_at DESC LIMIT 6",
-        (patient_id,),
-    ).fetchall()
+    if session_id:
+        hist = conn.execute(
+            "SELECT role, content FROM chat_messages WHERE patient_id = ? AND session_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 8",
+            (patient_id, session_id),
+        ).fetchall()
+    else:
+        hist = []
     return {"patient": patient, "meds": meds, "labs": labs, "prescriptions": rxs, "history": list(reversed(hist))}
 
 
@@ -142,6 +147,8 @@ async def voice_converse(
     file: UploadFile = File(...),
     language: str = Form("bn"),
     voice_preset: str = Form("nabanita"),
+    session_id: str | None = Form(None),
+    user: dict | None = Depends(get_optional_user),
 ):
     """Low-latency Gemini Live / ChatGPT Voice turn (~2.5-3.5s total):
     1. gpt-4o-mini-transcribe (100% accurate Bangla + English + BD medicine names)
@@ -187,8 +194,14 @@ async def voice_converse(
     effective_lang = "bn" if (has_bn_chars or stt_lang_hint == "bn") else "en"
 
     conn = get_conn()
+    active_session_id: str | None = session_id or None
+    active_session_title: str = ""
     try:
-        snap = _load_fast_patient_snapshot(conn, patient_id) if (patient_id and patient_id != "guest") else None
+        if patient_id and patient_id != "guest":
+            assert_patient_access(conn, patient_id, user)
+            snap = _load_fast_patient_snapshot(conn, patient_id, session_id=active_session_id)
+        else:
+            snap = None
 
         # Instant deterministic emergency & clinical safety check (< 5ms!)
         emergency = scan_emergency_red_flags(
@@ -283,20 +296,23 @@ async def voice_converse(
 
         asst_msg_id = f"msg-{uuid.uuid4().hex[:10]}"
         if snap:
+            active_session_id, active_session_title = ensure_chat_session(conn, patient_id, active_session_id, transcript)
             conn.execute(
-                "INSERT INTO chat_messages (id, patient_id, role, content) VALUES (?, ?, 'user', ?)",
-                (f"msg-{uuid.uuid4().hex[:10]}", patient_id, transcript),
+                "INSERT INTO chat_messages (id, patient_id, session_id, role, content, is_voice) VALUES (?, ?, ?, 'user', ?, 1)",
+                (f"msg-{uuid.uuid4().hex[:10]}", patient_id, active_session_id, transcript),
             )
             conn.execute(
-                """INSERT INTO chat_messages (id, patient_id, role, content, structured_json)
-                   VALUES (?, ?, 'assistant', ?, ?)""",
+                """INSERT INTO chat_messages (id, patient_id, session_id, role, content, structured_json, is_voice)
+                   VALUES (?, ?, ?, 'assistant', ?, ?, 1)""",
                 (
                     asst_msg_id,
                     patient_id,
+                    active_session_id,
                     reply_text,
                     json.dumps({"plain_summary": reply_text, "urgency": urgency, "next_steps": next_steps}),
                 ),
             )
+            conn.execute("UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", (active_session_id,))
             conn.commit()
     finally:
         conn.close()
@@ -309,6 +325,8 @@ async def voice_converse(
 
     return {
         "message_id": asst_msg_id,
+        "session_id": active_session_id or "",
+        "session_title": active_session_title,
         "transcript": transcript,
         "stt_provider": stt["provider"],
         "reply_text": reply_text,

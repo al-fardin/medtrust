@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from app.config import get_uploads_dir
 from app.db import get_conn
 from app.schemas import ManualPrescriptionCreate, PrescriptionVerifyIn
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.extractors import extract_prescription_from_upload
 from app.services.formulary import FormularyResolver
 from app.services.kb_manager import KBManager
@@ -48,9 +49,10 @@ def _load_prescription(conn, rx_id: str) -> dict:
 
 
 @router.get("")
-def list_prescriptions(patient_id: str):
+def list_prescriptions(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
+        assert_patient_access(conn, patient_id, user)
         rows = conn.execute(
             "SELECT id FROM prescriptions WHERE patient_id = ? ORDER BY prescribed_date DESC, created_at DESC",
             (patient_id,),
@@ -64,11 +66,11 @@ def list_prescriptions(patient_id: str):
 async def extract_prescription(
     patient_id: str = Form(...),
     file: UploadFile = File(...),
+    user: dict | None = Depends(get_optional_user),
 ):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, patient_id, user)
 
         raw_bytes = await file.read()
         if len(raw_bytes) > 15 * 1024 * 1024:
@@ -121,11 +123,10 @@ async def extract_prescription(
 
 
 @router.post("/manual")
-def create_manual_prescription(payload: ManualPrescriptionCreate):
+def create_manual_prescription(payload: ManualPrescriptionCreate, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (payload.patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, payload.patient_id, user)
         resolver = FormularyResolver()
         rx_id = f"rx-{uuid.uuid4().hex[:10]}"
         conn.execute(
@@ -164,7 +165,7 @@ def create_manual_prescription(payload: ManualPrescriptionCreate):
 
 
 @router.post("/{rx_id}/verify")
-def verify_prescription(rx_id: str, payload: PrescriptionVerifyIn):
+def verify_prescription(rx_id: str, payload: PrescriptionVerifyIn, user: dict | None = Depends(get_optional_user)):
     """Human-in-the-Loop Verification Gate: confirms medicines, activates or archives, supersedes old Rx, updates KG & Hybrid KB."""
     conn = get_conn()
     try:
@@ -172,6 +173,7 @@ def verify_prescription(rx_id: str, payload: PrescriptionVerifyIn):
         if not rx:
             raise HTTPException(status_code=404, detail="Prescription not found")
         patient_id = rx["patient_id"]
+        assert_patient_access(conn, patient_id, user)
         resolver = FormularyResolver()
 
         doc_name = payload.doctor_name or rx["doctor_name"]
@@ -264,13 +266,14 @@ def verify_prescription(rx_id: str, payload: PrescriptionVerifyIn):
 
 
 @router.delete("/{rx_id}")
-def delete_prescription(rx_id: str):
+def delete_prescription(rx_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
         rx = conn.execute("SELECT patient_id, raw_file_path FROM prescriptions WHERE id = ?", (rx_id,)).fetchone()
         if not rx:
             raise HTTPException(status_code=404, detail="Prescription not found")
         patient_id = rx["patient_id"]
+        assert_patient_access(conn, patient_id, user)
         if rx["raw_file_path"]:
             p = Path(rx["raw_file_path"])
             if p.exists() and p.is_file():

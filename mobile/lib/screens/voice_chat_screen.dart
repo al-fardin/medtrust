@@ -55,6 +55,10 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
   final AudioPlayer _player = AudioPlayer();
 
   final List<_ChatEntry> _messages = [];
+  List<Map<String, dynamic>> _sessions = [];
+  String? _activeSessionId;
+  String _activeSessionTitle = '';
+
   bool _recording = false;
   bool _thinking = false;
   bool _speaking = false;
@@ -79,7 +83,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     _player.onPlayerComplete.listen((_) {
       if (!mounted) return;
       setState(() => _speaking = false);
-      // In Live Voice Overlay with Auto-Listen enabled, seamlessly resume listening like Gemini Live!
       if (_liveVoiceOverlay && _autoHandsFree && !_recording && !_thinking) {
         Future.delayed(const Duration(milliseconds: 550), () {
           if (mounted && _liveVoiceOverlay && _autoHandsFree && !_recording && !_thinking && !_speaking) {
@@ -88,15 +91,24 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         });
       }
     });
-    _loadHistory();
+    _loadSessionsAndLatest();
   }
 
   @override
   void didUpdateWidget(covariant VoiceCareAiScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.activePatient?['id'] != widget.activePatient?['id']) {
-      _messages.clear();
-      _loadHistory();
+    if (oldWidget.activePatient?['id'] != widget.activePatient?['id'] ||
+        oldWidget.api.authToken != widget.api.authToken) {
+      setState(() {
+        _messages.clear();
+        _sessions = [];
+        _activeSessionId = null;
+        _activeSessionTitle = '';
+        _lastHeard = '';
+        _lastSpoken = '';
+        _statusErr = null;
+      });
+      _loadSessionsAndLatest();
     }
   }
 
@@ -111,12 +123,35 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     super.dispose();
   }
 
-  Future<void> _loadHistory() async {
+  Future<void> _loadSessionsAndLatest() async {
     final pid = widget.activePatient?['id']?.toString();
     if (!widget.api.hasServer || pid == null) return;
     try {
-      final rows = await widget.api.getChatHistory(pid);
-      if (!mounted || rows.isEmpty) return;
+      final list = await widget.api.listChatSessions(pid);
+      if (!mounted) return;
+      setState(() => _sessions = list);
+      if (list.isNotEmpty) {
+        final latest = list.first;
+        await _openSession(latest['id'].toString(), (latest['title'] ?? '').toString());
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshSessionsOnly() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (!widget.api.hasServer || pid == null) return;
+    try {
+      final list = await widget.api.listChatSessions(pid);
+      if (mounted) setState(() => _sessions = list);
+    } catch (_) {}
+  }
+
+  Future<void> _openSession(String sessionId, String title) async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (!widget.api.hasServer || pid == null) return;
+    try {
+      final rows = await widget.api.getSessionMessages(pid, sessionId);
+      if (!mounted) return;
       final loaded = <_ChatEntry>[];
       for (final r in rows) {
         final role = r['role'] == 'user' ? 'user' : 'ai';
@@ -128,15 +163,325 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
           text: text,
           urgency: (structured?['urgency'] ?? 'green').toString(),
           nextSteps: List<String>.from(structured?['next_steps'] as List? ?? []),
+          fromVoice: r['is_voice'] == true,
         ));
       }
       setState(() {
+        _activeSessionId = sessionId;
+        _activeSessionTitle = title;
+        _lastHeard = '';
+        _lastSpoken = '';
+        _statusErr = null;
         _messages
           ..clear()
           ..addAll(loaded);
       });
       _scrollToBottom();
     } catch (_) {}
+  }
+
+  Future<void> _startNewChat() async {
+    await _stopAudio();
+    final pid = widget.activePatient?['id']?.toString();
+    setState(() {
+      _activeSessionId = null;
+      _activeSessionTitle = '';
+      _messages.clear();
+      _lastHeard = '';
+      _lastSpoken = '';
+      _statusErr = null;
+    });
+    if (pid != null && widget.api.hasServer) {
+      try {
+        final ses = await widget.api.createChatSession(
+          pid,
+          title: widget.isBangla ? 'নতুন চ্যাট' : 'New Conversation',
+        );
+        if (mounted) {
+          setState(() {
+            _activeSessionId = ses['id']?.toString();
+            _activeSessionTitle = (ses['title'] ?? '').toString();
+          });
+          await _refreshSessionsOnly();
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _confirmClearCurrentChat() async {
+    if (_messages.isEmpty && _activeSessionId == null) return;
+    final bn = widget.isBangla;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1A0F30),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Text(bn ? 'বর্তমান চ্যাট মুছে ফেলবেন?' : 'Clear Current Chat?'),
+        content: Text(
+          bn
+              ? 'এই চ্যাটের মেসেজগুলো মুছে যাবে। আপনার অন্যান্য পুরোনো চ্যাট হিস্ট্রি নিরাপদ থাকবে।'
+              : 'Messages in this conversation will be cleared. Your other saved chats in History remain safe.',
+          style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(bn ? 'বাতিল' : 'Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: MedTrustColors.rose),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(bn ? 'ক্লিয়ার করুন' : 'Clear Chat'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+
+    await _stopAudio();
+    final pid = widget.activePatient?['id']?.toString();
+    final sid = _activeSessionId;
+    if (pid != null && sid != null && widget.api.hasServer) {
+      try {
+        await widget.api.clearChatSession(pid, sid);
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() {
+        _messages.clear();
+        _activeSessionTitle = '';
+        _lastHeard = '';
+        _lastSpoken = '';
+        _statusErr = null;
+      });
+      await _refreshSessionsOnly();
+    }
+  }
+
+  Future<void> _openHistorySheet() async {
+    final pid = widget.activePatient?['id']?.toString();
+    if (pid == null) return;
+    await _refreshSessionsOnly();
+    if (!mounted) return;
+    final bn = widget.isBangla;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF140B24),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => DraggableScrollableSheet(
+          initialChildSize: 0.65,
+          minChildSize: 0.4,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (_, scroll) => Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 22),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    const Icon(Icons.history_rounded, color: MedTrustColors.violetLight),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            bn ? 'আগের চ্যাট হিস্ট্রি' : 'Previous Chat History',
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                          ),
+                          Text(
+                            '${widget.activePatient?['name'] ?? ''} • ${_sessions.length} ${bn ? "টি চ্যাট" : "chats"}',
+                            style: const TextStyle(fontSize: 11, color: MedTrustColors.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _startNewChat();
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: MedTrustColors.violet,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      ),
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: Text(bn ? 'নতুন' : 'New', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: _sessions.isEmpty
+                      ? Center(
+                          child: Text(
+                            bn ? 'এখনো কোনো আগের চ্যাট হিস্ট্রি নেই।' : 'No saved chat history for this profile yet.',
+                            style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13),
+                          ),
+                        )
+                      : ListView.separated(
+                          controller: scroll,
+                          itemCount: _sessions.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (_, i) {
+                            final s = _sessions[i];
+                            final sid = s['id'].toString();
+                            final title = (s['title'] ?? 'Conversation').toString();
+                            final preview = (s['preview'] ?? '').toString();
+                            final count = s['message_count'] ?? 0;
+                            final updated = (s['updated_at'] ?? '').toString();
+                            final shortDate = updated.length >= 16 ? updated.substring(0, 16).replaceAll('T', ' ') : updated;
+                            final isSelected = sid == _activeSessionId;
+
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                _openSession(sid, title);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(13),
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? MedTrustColors.violet.withValues(alpha: 0.24)
+                                      : Colors.white.withValues(alpha: 0.06),
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: isSelected ? MedTrustColors.violetLight : Colors.white.withValues(alpha: 0.10),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(9),
+                                      decoration: BoxDecoration(
+                                        color: MedTrustColors.violet.withValues(alpha: 0.22),
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(
+                                        isSelected ? Icons.chat_rounded : Icons.chat_bubble_outline_rounded,
+                                        size: 18,
+                                        color: MedTrustColors.violetLight,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white),
+                                          ),
+                                          if (preview.isNotEmpty) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              preview,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 11, color: MedTrustColors.textSecondary),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '$count ${bn ? "মেসেজ" : "msgs"}${shortDate.isNotEmpty ? " • $shortDate" : ""}',
+                                            style: const TextStyle(fontSize: 10, color: MedTrustColors.textMuted),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: bn ? 'মুছুন' : 'Delete',
+                                      onPressed: () async {
+                                        await widget.api.deleteChatSession(pid, sid);
+                                        final updatedList = await widget.api.listChatSessions(pid);
+                                        if (mounted) {
+                                          setState(() {
+                                            _sessions = updatedList;
+                                            if (_activeSessionId == sid) {
+                                              _activeSessionId = null;
+                                              _activeSessionTitle = '';
+                                              _messages.clear();
+                                            }
+                                          });
+                                        }
+                                        if (ctx.mounted) setSheet(() {});
+                                      },
+                                      icon: const Icon(Icons.delete_outline_rounded, size: 19, color: MedTrustColors.rose),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                if (_sessions.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: MedTrustColors.rose,
+                      side: BorderSide(color: MedTrustColors.rose.withValues(alpha: 0.5)),
+                    ),
+                    onPressed: () async {
+                      final ok = await showDialog<bool>(
+                        context: ctx,
+                        builder: (dCtx) => AlertDialog(
+                          backgroundColor: const Color(0xFF1A0F30),
+                          title: Text(bn ? 'সব চ্যাট হিস্ট্রি মুছবেন?' : 'Clear All History?'),
+                          content: Text(
+                            bn
+                                ? 'এই প্রোফাইলের সব আগের চ্যাট স্থায়ীভাবে মুছে যাবে।'
+                                : 'All previous conversations for this profile will be permanently deleted.',
+                            style: const TextStyle(color: MedTrustColors.textSecondary),
+                          ),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text(bn ? 'বাতিল' : 'Cancel')),
+                            FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: MedTrustColors.rose),
+                              onPressed: () => Navigator.pop(dCtx, true),
+                              child: Text(bn ? 'সব মুছুন' : 'Delete All'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok == true) {
+                        await widget.api.clearAllChatHistory(pid);
+                        if (mounted) {
+                          setState(() {
+                            _sessions = [];
+                            _activeSessionId = null;
+                            _activeSessionTitle = '';
+                            _messages.clear();
+                          });
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
+                    },
+                    icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                    label: Text(bn ? 'সব চ্যাট হিস্ট্রি ক্লিয়ার করুন' : 'Clear All Chat History'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _scrollToBottom() {
@@ -237,7 +582,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         return;
       }
       final dir = await getTemporaryDirectory();
-      // Use universal uncompressed 16kHz mono PCM WAV — 100% reliable on every Android device & Whisper!
       final path = '${dir.path}/medtrust_voice_${DateTime.now().millisecondsSinceEpoch}.wav';
       await _recorder.start(
         const RecordConfig(
@@ -306,18 +650,23 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         audioPath: savedPath,
         language: widget.isBangla ? 'bn' : 'en',
         voicePreset: _voicePreset,
+        sessionId: _activeSessionId,
       );
       final transcript = (resp['transcript'] ?? '').toString().trim();
       final replyText = (resp['reply_text'] ?? '').toString().trim();
       final b64 = (resp['audio_base64'] ?? '').toString();
       final nextSteps = List<String>.from(resp['next_steps'] as List? ?? []);
       final urgency = (resp['urgency'] ?? 'green').toString();
+      final returnedSid = (resp['session_id'] ?? '').toString();
+      final returnedTitle = (resp['session_title'] ?? '').toString();
 
       if (mounted) {
         setState(() {
           _thinking = false;
           _lastHeard = transcript;
           _lastSpoken = replyText;
+          if (returnedSid.isNotEmpty) _activeSessionId = returnedSid;
+          if (returnedTitle.isNotEmpty) _activeSessionTitle = returnedTitle;
           if (transcript.isNotEmpty) {
             _messages.add(_ChatEntry(role: 'user', text: transcript, fromVoice: true));
           }
@@ -331,6 +680,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
           ));
         });
         _scrollToBottom();
+        _refreshSessionsOnly();
         if (b64.isNotEmpty) {
           await _playBase64Mp3(b64);
         }
@@ -354,8 +704,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     if (pid == null) {
       setState(() {
         _statusErr = widget.isBangla
-            ? 'টেক্সট চ্যাটের জন্য Home থেকে একটি প্রোফাইল তৈরি করুন, অথবা উপরে Live Voice Talk ব্যবহার করুন!'
-            : 'Create a profile in Home for saved text chat, or tap Live Voice Talk above right now!';
+            ? 'টেক্সট চ্যাটের জন্য Home থেকে একটি প্রোফাইল তৈরি করুন।'
+            : 'Select or create a profile in Home for saved text chat.';
       });
       return;
     }
@@ -372,8 +722,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         patientId: pid,
         message: text,
         language: widget.isBangla ? 'bn' : 'en',
+        sessionId: _activeSessionId,
       );
-      // Properly unpack structured JSON response (never raw Map.toString()!)
       final answerObj = resp['answer'];
       String cleanReply = '';
       List<String> steps = [];
@@ -388,9 +738,13 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       if (cleanReply.isEmpty) {
         cleanReply = 'Could not generate a response right now.';
       }
+      final returnedSid = (resp['session_id'] ?? '').toString();
+      final returnedTitle = (resp['session_title'] ?? '').toString();
       if (mounted) {
         setState(() {
           _thinking = false;
+          if (returnedSid.isNotEmpty) _activeSessionId = returnedSid;
+          if (returnedTitle.isNotEmpty) _activeSessionTitle = returnedTitle;
           _messages.add(_ChatEntry(
             role: 'ai',
             text: cleanReply,
@@ -399,6 +753,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
           ));
         });
         _scrollToBottom();
+        _refreshSessionsOnly();
       }
     } catch (e) {
       if (mounted) {
@@ -442,6 +797,110 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     );
   }
 
+  Widget _buildSessionActionBar(bool bn) {
+    final titleDisplay = _activeSessionTitle.isNotEmpty
+        ? _activeSessionTitle
+        : (bn ? 'নতুন চ্যাট' : 'New Chat');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              onTap: _openHistorySheet,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.07),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.history_rounded, size: 16, color: MedTrustColors.violetLight),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        titleDisplay,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
+                    if (_sessions.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: MedTrustColors.violet.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '${_sessions.length}',
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: Colors.white),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          // + New Chat button
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _startNewChat,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: MedTrustColors.emerald.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: MedTrustColors.emerald.withValues(alpha: 0.5)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.add_comment_rounded, size: 15, color: MedTrustColors.emerald),
+                  const SizedBox(width: 4),
+                  Text(
+                    bn ? 'নতুন' : 'New',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: MedTrustColors.emerald),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          // Clear Chat button
+          InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: _confirmClearCurrentChat,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: MedTrustColors.rose.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: MedTrustColors.rose.withValues(alpha: 0.4)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.cleaning_services_rounded, size: 15, color: MedTrustColors.rose),
+                  const SizedBox(width: 4),
+                  Text(
+                    bn ? 'ক্লিয়ার' : 'Clear',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: MedTrustColors.rose),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildLiveVoiceStudio(bool bn, double sysBottom) {
     final Color orbColor = _recording
         ? MedTrustColors.rose
@@ -470,6 +929,16 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
               ),
             ),
+            IconButton(
+              tooltip: bn ? 'হিস্ট্রি' : 'History',
+              onPressed: _openHistorySheet,
+              icon: const Icon(Icons.history_rounded, color: MedTrustColors.violetLight),
+            ),
+            IconButton(
+              tooltip: bn ? 'নতুন চ্যাট' : 'New Chat',
+              onPressed: _startNewChat,
+              icon: const Icon(Icons.add_comment_rounded, color: MedTrustColors.emerald),
+            ),
             TextButton.icon(
               onPressed: () {
                 _stopAudio();
@@ -480,7 +949,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                 });
               },
               icon: const Icon(Icons.chat_bubble_outline_rounded, size: 17),
-              label: Text(bn ? 'টেক্সট চ্যাট' : 'Text Chat'),
+              label: Text(bn ? 'চ্যাট' : 'Chat'),
             ),
           ],
         ),
@@ -512,7 +981,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      // Outer breathing aura
                       Container(
                         width: 175 + (pulse * 32),
                         height: 175 + (pulse * 32),
@@ -521,7 +989,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                           color: orbColor.withValues(alpha: 0.12 + pulse * 0.10),
                         ),
                       ),
-                      // Mid halo ring
                       Container(
                         width: 145 + (pulse * 18),
                         height: 145 + (pulse * 18),
@@ -531,7 +998,6 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                           color: orbColor.withValues(alpha: 0.18),
                         ),
                       ),
-                      // Core glowing orb
                       Container(
                         width: 118,
                         height: 118,
@@ -663,9 +1129,12 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
 
     return Column(
       children: [
+        // New Chat / Clear Chat / Previous History Bar
+        _buildSessionActionBar(bn),
+
         // Top Launch Bar for GPT/Gemini-Live style Voice Mode
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
           child: Row(
             children: [
               Expanded(
@@ -678,7 +1147,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                     backgroundColor: MedTrustColors.violet,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+                    padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 16),
                   ),
                   icon: const Icon(Icons.graphic_eq_rounded, size: 20),
                   label: Text(
@@ -724,8 +1193,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                       const SizedBox(height: 6),
                       Text(
                         bn
-                            ? 'উপরের "সরাসরি ভয়েসে কথা বলুন" বাটনে ট্যাপ করে একদম মানুষের মতো কথা বলুন — বাংলা কথা নিখুঁত বুঝবে এবং বাস্তব বাংলা কণ্ঠেই উত্তর দেবে!'
-                            : 'Tap "Start Live Voice Talk" above for real human-like voice conversation powered by Whisper Bangla/English recognition and Neural Voice replies.',
+                            ? 'উপরের "সরাসরি ভয়েসে কথা বলুন" বাটনে ট্যাপ করুন অথবা নিচে লিখে জিজ্ঞেস করুন। প্রতিটি চ্যাট স্বয়ংক্রিয়ভাবে History-তে সেভ থাকবে!'
+                            : 'Tap "Start Live Voice Talk" or type below. Every conversation is automatically saved to History — tap New or Clear anytime!',
                         style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13, height: 1.5),
                       ),
                       const SizedBox(height: 12),
@@ -808,35 +1277,61 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
           ),
         ),
 
-        // Bottom Text + Real Whisper Voice Input Bar
+        if (_thinking)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: MedTrustColors.violetLight)),
+                const SizedBox(width: 8),
+                Text(
+                  bn ? 'MedTrust চিন্তা করছে...' : 'MedTrust is thinking...',
+                  style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight),
+                ),
+              ],
+            ),
+          ),
+
+        // Text + Quick Voice Composer Bar (stays cleanly above floating bottom dock)
         Padding(
-          padding: EdgeInsets.fromLTRB(14, 6, 14, 114 + sysBottom),
+          padding: EdgeInsets.fromLTRB(14, 4, 14, 102 + sysBottom),
           child: Row(
             children: [
-              IconButton.filled(
-                tooltip: _recording ? 'Stop & Send Voice' : 'Record Voice Message',
-                onPressed: _thinking
-                    ? null
-                    : () => _recording ? _stopRecordingAndSend() : _startRecording(),
-                style: IconButton.styleFrom(
-                  backgroundColor: _recording ? MedTrustColors.rose : Colors.white.withValues(alpha: 0.12),
-                  minimumSize: const Size(48, 48),
-                ),
-                icon: Icon(
-                  _recording ? Icons.stop_rounded : Icons.mic_rounded,
-                  color: Colors.white,
+              GestureDetector(
+                onTap: () {
+                  if (_recording) {
+                    _stopRecordingAndSend();
+                  } else {
+                    _startRecording();
+                  }
+                },
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: _recording ? MedTrustColors.rose : MedTrustColors.emerald.withValues(alpha: 0.22),
+                    border: Border.all(color: _recording ? Colors.white : MedTrustColors.emerald),
+                  ),
+                  child: Icon(
+                    _recording ? Icons.stop_rounded : Icons.mic_rounded,
+                    color: _recording ? Colors.white : MedTrustColors.emerald,
+                    size: 22,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: TextField(
                   controller: _ctrl,
+                  onSubmitted: (_) => _sendTextMessage(),
                   decoration: InputDecoration(
                     hintText: _recording
-                        ? (bn ? 'রেকর্ড হচ্ছে (0:${_recordSeconds.toString().padLeft(2, '0')}) — পাঠাতে স্টপ চাপুন' : 'Recording (0:${_recordSeconds.toString().padLeft(2, '0')}) — tap stop to send')
-                        : (bn ? 'বাংলা বা English-এ লিখুন...' : 'Ask in Bangla or English...'),
+                        ? (bn ? 'শুনছি... (0:${_recordSeconds.toString().padLeft(2, '0')})' : 'Listening... (0:${_recordSeconds.toString().padLeft(2, '0')})')
+                        : (bn ? 'লিখুন অথবা মাইকে কথা বলুন...' : 'Type or tap mic to speak...'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   ),
-                  onSubmitted: (_) => _sendTextMessage(),
                 ),
               ),
               const SizedBox(width: 8),
@@ -846,13 +1341,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
                   backgroundColor: MedTrustColors.violet,
                   minimumSize: const Size(48, 48),
                 ),
-                icon: _thinking
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.send_rounded, color: Colors.white),
+                icon: const Icon(Icons.send_rounded, color: Colors.white, size: 20),
               ),
             ],
           ),

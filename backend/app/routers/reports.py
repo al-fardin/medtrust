@@ -2,20 +2,19 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.db import get_conn
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.clinical_rules import run_deterministic_audit
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 @router.get("/{patient_id}/doctor-brief")
-def get_doctor_visit_brief(patient_id: str):
+def get_doctor_visit_brief(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        p_row = conn.execute("SELECT * FROM patients WHERE id = ?", (patient_id,)).fetchone()
-        if not p_row:
-            raise HTTPException(status_code=404, detail="Patient not found")
+        p_row = assert_patient_access(conn, patient_id, user)
         patient = {
             **dict(p_row),
             "is_pregnant": bool(p_row["is_pregnant"]),
@@ -98,12 +97,10 @@ def get_doctor_visit_brief(patient_id: str):
 
 
 @router.get("/{patient_id}/sos-card")
-def get_sos_medical_card(patient_id: str):
+def get_sos_medical_card(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        p_row = conn.execute("SELECT * FROM patients WHERE id = ?", (patient_id,)).fetchone()
-        if not p_row:
-            raise HTTPException(status_code=404, detail="Patient not found")
+        p_row = assert_patient_access(conn, patient_id, user)
         meds = conn.execute(
             "SELECT id, brand_name, strength_label, frequency_pattern FROM medications WHERE patient_id = ? AND status = 'active' AND verified = 1",
             (patient_id,),

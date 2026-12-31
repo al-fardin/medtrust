@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.db import get_conn
 from app.schemas import PatientCreate
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.formulary import resolve_biomarker_meta
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
 
@@ -14,6 +15,7 @@ router = APIRouter(prefix="/patients", tags=["patients"])
 def _row_to_patient(row) -> dict:
     return {
         "id": row["id"],
+        "user_id": row["user_id"] if "user_id" in row.keys() else None,
         "name": row["name"],
         "age": row["age"],
         "sex": row["sex"],
@@ -30,27 +32,36 @@ def _row_to_patient(row) -> dict:
 
 
 @router.get("")
-def list_patients():
+def list_patients(user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        rows = conn.execute("SELECT * FROM patients ORDER BY created_at DESC").fetchall()
+        if user is not None:
+            rows = conn.execute(
+                "SELECT * FROM patients WHERE user_id = ? ORDER BY created_at ASC",
+                (user["id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM patients WHERE user_id IS NULL ORDER BY created_at DESC"
+            ).fetchall()
         return [_row_to_patient(r) for r in rows]
     finally:
         conn.close()
 
 
 @router.post("")
-def create_patient(payload: PatientCreate):
+def create_patient(payload: PatientCreate, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
         pid = f"pat-{uuid.uuid4().hex[:10]}"
         conn.execute(
             """INSERT INTO patients (
-                   id, name, age, sex, weight_kg, is_pregnant, is_lactating, blood_group,
+                   id, user_id, name, age, sex, weight_kg, is_pregnant, is_lactating, blood_group,
                    allergies, chronic_conditions, emergency_contact, preferred_language
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 pid,
+                user["id"] if user is not None else None,
                 payload.name.strip(),
                 payload.age,
                 payload.sex,
@@ -73,9 +84,10 @@ def create_patient(payload: PatientCreate):
 
 
 @router.delete("/{patient_id}")
-def delete_patient(patient_id: str):
+def delete_patient(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
+        assert_patient_access(conn, patient_id, user)
         cur = conn.execute("DELETE FROM patients WHERE id = ?", (patient_id,))
         conn.execute("DELETE FROM kb_documents WHERE patient_id = ?", (patient_id,))
         conn.execute("DELETE FROM graph_edges WHERE patient_id = ?", (patient_id,))

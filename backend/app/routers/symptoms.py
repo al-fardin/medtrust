@@ -3,18 +3,20 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.db import get_conn
 from app.schemas import SymptomCreate
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.clinical_rules import correlate_symptom_with_meds, scan_emergency_red_flags
 
 router = APIRouter(prefix="/symptoms", tags=["symptoms"])
 
 
 @router.get("")
-def list_symptoms(patient_id: str):
+def list_symptoms(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
+        assert_patient_access(conn, patient_id, user)
         rows = conn.execute(
             "SELECT * FROM symptom_logs WHERE patient_id = ? ORDER BY logged_at DESC",
             (patient_id,),
@@ -36,11 +38,10 @@ def list_symptoms(patient_id: str):
 
 
 @router.post("")
-def create_symptom(payload: SymptomCreate):
+def create_symptom(payload: SymptomCreate, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (payload.patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, payload.patient_id, user)
         meds = [
             dict(m)
             for m in conn.execute(
@@ -73,13 +74,15 @@ def create_symptom(payload: SymptomCreate):
 
 
 @router.delete("/{symptom_id}")
-def delete_symptom(symptom_id: str):
+def delete_symptom(symptom_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        cur = conn.execute("DELETE FROM symptom_logs WHERE id = ?", (symptom_id,))
-        conn.commit()
-        if cur.rowcount == 0:
+        row = conn.execute("SELECT patient_id FROM symptom_logs WHERE id = ?", (symptom_id,)).fetchone()
+        if not row:
             raise HTTPException(status_code=404, detail="Symptom log not found")
+        assert_patient_access(conn, row["patient_id"], user)
+        conn.execute("DELETE FROM symptom_logs WHERE id = ?", (symptom_id,))
+        conn.commit()
         return {"deleted": True}
     finally:
         conn.close()

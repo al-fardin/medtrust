@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.db import get_conn
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.scheduler import build_peak_schedule
 
 router = APIRouter(prefix="/schedule", tags=["schedule"])
 
 
 @router.get("/{patient_id}")
-def get_patient_schedule(patient_id: str):
+def get_patient_schedule(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        if not conn.execute("SELECT id FROM patients WHERE id = ?", (patient_id,)).fetchone():
-            raise HTTPException(status_code=404, detail="Patient not found")
+        assert_patient_access(conn, patient_id, user)
         med_rows = conn.execute("SELECT * FROM medications WHERE patient_id = ?", (patient_id,)).fetchall()
         meds = []
         for m in med_rows:

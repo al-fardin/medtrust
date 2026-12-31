@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'screens/auth_screen.dart';
 import 'screens/clinical_screens.dart';
 import 'screens/compare_screen.dart';
 import 'screens/scan_records_screen.dart';
@@ -50,11 +52,14 @@ class MedTrustShell extends StatefulWidget {
 class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserver {
   static const String defaultBackendUrl = 'https://medtrust-api-llvz.onrender.com';
 
-  // 0 = Compare, 1 = Scan (Rx & Labs), 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
-  int _tabIndex = 0;
+  // 0 = Compare, 1 = Scan & Gallery, 2 = Home, 3 = Routine & Safety, 4 = Voice AI Chat
+  int _tabIndex = 2;
   int _refreshNonce = 0;
   bool _isBangla = false;
+  bool _booting = true;
+
   final MedTrustApiClient _api = MedTrustApiClient(baseUrl: defaultBackendUrl);
+  Map<String, dynamic>? _currentUser;
   List<Map<String, dynamic>> _patients = [];
   Map<String, dynamic>? _activePatient;
   List<String> _providers = [];
@@ -66,8 +71,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadPrefs();
-    // Immediately check for app updates on startup without waiting for backend wake-up!
+    _loadPrefsAndSession();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkUpdatesSilently();
     });
@@ -89,17 +93,87 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     }
   }
 
-  Future<void> _loadPrefs() async {
+  Future<void> _loadPrefsAndSession() async {
     final prefs = await SharedPreferences.getInstance();
     final savedUrl = prefs.getString('medtrust_server_url');
     final effectiveUrl = (savedUrl == null || savedUrl.trim().isEmpty) ? defaultBackendUrl : savedUrl.trim();
     final savedBn = prefs.getBool('medtrust_bn') ?? false;
-    setState(() {
-      _api.baseUrl = effectiveUrl;
-      _isBangla = savedBn;
-    });
-    if (effectiveUrl.isNotEmpty) {
-      await _syncServer();
+    final savedToken = prefs.getString('medtrust_auth_token');
+    final savedUserRaw = prefs.getString('medtrust_user_json');
+    final savedPatId = prefs.getString('medtrust_active_patient_id');
+
+    Map<String, dynamic>? cachedUser;
+    if (savedUserRaw != null && savedUserRaw.isNotEmpty) {
+      try {
+        cachedUser = Map<String, dynamic>.from(jsonDecode(savedUserRaw) as Map);
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() {
+        _api.baseUrl = effectiveUrl;
+        _api.authToken = savedToken;
+        _isBangla = savedBn;
+        _currentUser = cachedUser;
+        _booting = false;
+      });
+    }
+
+    if (savedToken != null && savedToken.isNotEmpty && effectiveUrl.isNotEmpty) {
+      await _syncServer(preferredPatientId: savedPatId);
+    }
+  }
+
+  Future<void> _onAuthenticated({
+    required String token,
+    required Map<String, dynamic> user,
+    required List<Map<String, dynamic>> patients,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('medtrust_auth_token', token);
+    await prefs.setString('medtrust_user_json', jsonEncode(user));
+    final firstPat = patients.isNotEmpty ? patients.first : null;
+    if (firstPat != null) {
+      await prefs.setString('medtrust_active_patient_id', firstPat['id'].toString());
+    }
+    if (mounted) {
+      setState(() {
+        _api.authToken = token;
+        _currentUser = user;
+        _patients = patients;
+        _activePatient = firstPat;
+        _tabIndex = 2;
+        _refreshNonce++;
+      });
+    }
+    await _syncServer(preferredPatientId: firstPat?['id']?.toString());
+  }
+
+  Future<void> _logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('medtrust_auth_token');
+    await prefs.remove('medtrust_user_json');
+    await prefs.remove('medtrust_active_patient_id');
+    if (mounted) {
+      setState(() {
+        _api.authToken = null;
+        _currentUser = null;
+        _patients = [];
+        _activePatient = null;
+        _tabIndex = 2;
+        _refreshNonce++;
+      });
+    }
+  }
+
+  Future<void> _selectActivePatient(Map<String, dynamic> patient) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('medtrust_active_patient_id', patient['id'].toString());
+    if (mounted) {
+      setState(() {
+        _activePatient = patient;
+        _refreshNonce++;
+      });
     }
   }
 
@@ -279,29 +353,112 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     );
   }
 
-  Future<void> _syncServer() async {
-    if (!_api.hasServer) return;
+  Future<void> _syncServer({String? preferredPatientId}) async {
+    if (!_api.hasServer || !_api.isAuthenticated) return;
     try {
       final health = await _api.checkHealth();
-      final list = await _api.listPatients();
+      final me = await _api.fetchMe();
+      final user = Map<String, dynamic>.from(me['user'] as Map? ?? {});
+      final list = List<Map<String, dynamic>>.from(
+        (me['patients'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)),
+      );
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('medtrust_user_json', jsonEncode(user));
+
       if (mounted) {
         setState(() {
           _providers = List<String>.from(health['llm_providers'] as List? ?? []);
+          _currentUser = user;
           _patients = list;
-          if (_activePatient != null && list.any((p) => p['id'] == _activePatient!['id'])) {
-            _activePatient = list.firstWhere((p) => p['id'] == _activePatient!['id']);
+          final targetId = preferredPatientId ?? _activePatient?['id']?.toString();
+          if (targetId != null && list.any((p) => p['id'] == targetId)) {
+            _activePatient = list.firstWhere((p) => p['id'] == targetId);
           } else {
             _activePatient = list.isNotEmpty ? list.first : null;
           }
         });
       }
+    } on UnauthorizedException {
+      await _logout();
     } catch (_) {}
+  }
+
+  Future<void> _showProfileSwitcherSheet() async {
+    final bn = _isBangla;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF140B24),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    bn ? 'প্রোফাইল পরিবর্তন করুন' : 'Switch Health Profile',
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _showCreateProfileDialog();
+                  },
+                  icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                  label: Text(bn ? 'নতুন' : 'Add'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            for (final p in _patients)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(
+                      color: _activePatient?['id'] == p['id']
+                          ? MedTrustColors.violetLight
+                          : Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  tileColor: _activePatient?['id'] == p['id']
+                      ? MedTrustColors.violet.withValues(alpha: 0.24)
+                      : Colors.white.withValues(alpha: 0.05),
+                  leading: CircleAvatar(
+                    backgroundColor: MedTrustColors.violet,
+                    child: Text(
+                      (p['name']?.toString() ?? 'P')[0].toUpperCase(),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  title: Text(p['name']?.toString() ?? '', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                  subtitle: Text('Age ${p['age'] ?? '—'} • ${p['sex'] ?? ''}', style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 12)),
+                  trailing: _activePatient?['id'] == p['id']
+                      ? const Icon(Icons.check_circle_rounded, color: MedTrustColors.emerald)
+                      : null,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _selectActivePatient(p);
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _openSettingsSheet() async {
     final urlCtrl = TextEditingController(text: _api.baseUrl);
     String? statusMsg;
     bool testing = false;
+    final bn = _isBangla;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -313,96 +470,146 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) => Padding(
           padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'MedTrust Server & Updates',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Account, Server & Updates',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                      ),
                     ),
-                  ),
-                  Text(
-                    'v${AppUpdateService.currentVersion}',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              const Text(
-                'Connected to your live MedTrust Cloud + Supabase backend. You can also check for app updates anytime below.',
-                style: TextStyle(fontSize: 12, color: MedTrustColors.textSecondary, height: 1.4),
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: urlCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Backend API URL',
-                  hintText: 'https://medtrust-api-llvz.onrender.com',
+                    Text(
+                      'v${AppUpdateService.currentVersion}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
+                    ),
+                  ],
                 ),
-                keyboardType: TextInputType.url,
-              ),
-              if (statusMsg != null) ...[
-                const SizedBox(height: 10),
-                Text(statusMsg!, style: const TextStyle(fontSize: 12, color: MedTrustColors.emerald)),
-              ],
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: testing
-                          ? null
-                          : () async {
-                              setSheet(() => testing = true);
-                              try {
-                                final tmp = MedTrustApiClient(baseUrl: urlCtrl.text.trim());
-                                final h = await tmp.checkHealth();
-                                final provs = (h['llm_providers'] as List? ?? []).join(', ');
-                                setSheet(() => statusMsg = h['ok'] == true
-                                    ? 'Connected! AI Failover: ${provs.isEmpty ? "Deterministic" : provs.toUpperCase()}'
-                                    : h['message']?.toString());
-                              } catch (e) {
-                                setSheet(() => statusMsg = 'Connection failed: $e');
-                              } finally {
-                                setSheet(() => testing = false);
-                              }
-                            },
-                      child: const Text('Test'),
+                const SizedBox(height: 12),
+
+                // Signed-In Account Card + Sign Out Button
+                if (_currentUser != null)
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          backgroundColor: MedTrustColors.violet,
+                          child: Text(
+                            (_currentUser!['full_name']?.toString() ?? 'U')[0].toUpperCase(),
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _currentUser!['full_name']?.toString() ?? '',
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white),
+                              ),
+                              Text(
+                                _currentUser!['identifier']?.toString() ?? '',
+                                style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: MedTrustColors.rose,
+                            side: BorderSide(color: MedTrustColors.rose.withValues(alpha: 0.55)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          ),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            await _logout();
+                          },
+                          icon: const Icon(Icons.logout_rounded, size: 16),
+                          label: Text(bn ? 'লগআউট' : 'Sign Out', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                      onPressed: () async {
-                        final prefs = await SharedPreferences.getInstance();
-                        final cleaned = urlCtrl.text.trim();
-                        await prefs.setString('medtrust_server_url', cleaned);
-                        if (mounted) {
-                          setState(() => _api.baseUrl = cleaned.isEmpty ? defaultBackendUrl : cleaned);
-                        }
-                        await _syncServer();
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      },
-                      child: const Text('Save'),
-                    ),
+
+                const SizedBox(height: 14),
+                TextField(
+                  controller: urlCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Backend API URL',
+                    hintText: 'https://medtrust-api-llvz.onrender.com',
                   ),
+                  keyboardType: TextInputType.url,
+                ),
+                if (statusMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(statusMsg!, style: const TextStyle(fontSize: 12, color: MedTrustColors.emerald)),
                 ],
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  _checkUpdatesSilently(showUpToDateToast: true);
-                },
-                icon: const Icon(Icons.system_update_rounded, size: 18, color: MedTrustColors.emerald),
-                label: Text(_isBangla ? 'নতুন আপডেট চেক করুন' : 'Check for App Updates'),
-              ),
-            ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: testing
+                            ? null
+                            : () async {
+                                setSheet(() => testing = true);
+                                try {
+                                  final tmp = MedTrustApiClient(baseUrl: urlCtrl.text.trim());
+                                  final h = await tmp.checkHealth();
+                                  final provs = (h['llm_providers'] as List? ?? []).join(', ');
+                                  setSheet(() => statusMsg = h['ok'] == true
+                                      ? 'Connected! AI Failover: ${provs.isEmpty ? "Deterministic" : provs.toUpperCase()}'
+                                      : h['message']?.toString());
+                                } catch (e) {
+                                  setSheet(() => statusMsg = 'Connection failed: $e');
+                                } finally {
+                                  setSheet(() => testing = false);
+                                }
+                              },
+                        child: const Text('Test'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
+                        onPressed: () async {
+                          final prefs = await SharedPreferences.getInstance();
+                          final cleaned = urlCtrl.text.trim();
+                          await prefs.setString('medtrust_server_url', cleaned);
+                          if (mounted) {
+                            setState(() => _api.baseUrl = cleaned.isEmpty ? defaultBackendUrl : cleaned);
+                          }
+                          await _syncServer();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                        },
+                        child: const Text('Save'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _checkUpdatesSilently(showUpToDateToast: true);
+                  },
+                  icon: const Icon(Icons.system_update_rounded, size: 18, color: MedTrustColors.emerald),
+                  label: Text(bn ? 'নতুন আপডেট চেক করুন' : 'Check for App Updates'),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -418,12 +625,12 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF1A0F30),
-        title: Text(_isBangla ? 'নতুন প্রোফাইল তৈরি করুন' : 'Create Health Profile'),
+        title: Text(_isBangla ? 'নতুন ফ্যামিলি প্রোফাইল' : 'Add Health Profile'),
         content: StatefulBuilder(
           builder: (ctx, setModal) => Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(hintText: 'Full Name')),
+              TextField(controller: nameCtrl, decoration: const InputDecoration(hintText: 'Full Name (e.g., Mom, Dad)')),
               const SizedBox(height: 10),
               TextField(controller: ageCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Age (years)')),
               const SizedBox(height: 10),
@@ -451,8 +658,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 sex: sex,
                 lang: _isBangla ? 'bn' : 'en',
               );
-              await _syncServer();
-              if (mounted) setState(() => _activePatient = created);
+              await _syncServer(preferredPatientId: created['id']?.toString());
+              await _selectActivePatient(created);
               if (ctx.mounted) Navigator.pop(ctx);
             },
             child: const Text('Create'),
@@ -468,6 +675,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       MediaQuery.viewPaddingOf(context).bottom,
       MediaQuery.paddingOf(context).bottom,
     );
+    final userName = _currentUser?['full_name']?.toString() ?? 'Member';
+
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, 134 + sysBottom),
       children: [
@@ -516,13 +725,13 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          bn ? 'MedTrust হেলথ কম্প্যানিয়ন' : 'MedTrust Health Companion',
+                          bn ? 'স্বাগতম, $userName' : 'Welcome, $userName',
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
                         ),
                         Text(
                           _providers.isNotEmpty
-                              ? 'Cloud AI + Supabase Live (${_providers.join(" → ").toUpperCase()})'
-                              : 'Live MedEx + Cloud Sync Ready',
+                              ? 'Private Vault • Cloud AI (${_providers.first.toUpperCase()})'
+                              : 'Private Medical Vault • Supabase Sync',
                           style: const TextStyle(fontSize: 11, color: MedTrustColors.emerald),
                         ),
                       ],
@@ -538,8 +747,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                   FilledButton.icon(
                     onPressed: () => setState(() => _tabIndex = 1),
                     style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                    icon: const Icon(Icons.camera_alt_rounded, size: 17),
-                    label: Text(bn ? 'প্রেসক্রিপশন/রিপোর্ট স্ক্যান' : 'Scan Rx / Lab'),
+                    icon: const Icon(Icons.document_scanner_rounded, size: 17),
+                    label: Text(bn ? 'স্ক্যান ও গ্যালারি' : 'Scan & Gallery'),
                   ),
                   FilledButton.icon(
                     onPressed: () => setState(() => _tabIndex = 4),
@@ -565,14 +774,14 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
             children: [
               Expanded(
                 child: Text(
-                  bn ? 'পরিবারের প্রোফাইল' : 'Health Profiles',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
+                  bn ? 'আপনার প্রোফাইলসমূহ (আলাদা ডকুমেন্ট ও চ্যাট)' : 'Your Health Profiles (Isolated Vaults)',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
                 ),
               ),
               TextButton.icon(
                 onPressed: _showCreateProfileDialog,
                 icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-                label: Text(bn ? 'নতুন প্রোফাইল' : 'New Profile'),
+                label: Text(bn ? 'নতুন' : 'Add'),
               ),
             ],
           ),
@@ -583,7 +792,9 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    bn ? 'কোনো প্রোফাইল নেই। শুরু করতে আপনার নিজের প্রোফাইল তৈরি করুন।' : 'No health profiles yet. Create your first profile to scan prescriptions, labs & chat with Voice AI.',
+                    bn
+                        ? 'কোনো প্রোফাইল নেই। শুরু করতে আপনার নিজের প্রোফাইল তৈরি করুন।'
+                        : 'No health profiles yet. Create your first profile to scan prescriptions, labs & chat with Voice AI.',
                     style: const TextStyle(color: MedTrustColors.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 12),
@@ -600,7 +811,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: GestureDetector(
-                  onTap: () => setState(() => _activePatient = p),
+                  onTap: () => _selectActivePatient(p),
                   child: GlassCard(
                     borderColor: _activePatient?['id'] == p['id']
                         ? MedTrustColors.violetLight
@@ -638,6 +849,30 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    if (_booting) {
+      return const ObsidianGlassScaffold(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(child: CircularProgressIndicator(color: MedTrustColors.violetLight)),
+        ),
+      );
+    }
+
+    // Mandatory Startup Login / Account Creation Gate so every user has isolated private data!
+    if (!_api.isAuthenticated) {
+      return AuthScreen(
+        api: _api,
+        isBangla: _isBangla,
+        onToggleLanguage: () async {
+          final next = !_isBangla;
+          setState(() => _isBangla = next);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool('medtrust_bn', next);
+        },
+        onAuthenticated: _onAuthenticated,
+      );
+    }
+
     final pages = [
       CompareScreen(api: _api, isBangla: _isBangla),
       ScanRecordsScreen(
@@ -647,6 +882,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         onOpenSettings: _openSettingsSheet,
         onGoHome: () => setState(() => _tabIndex = 2),
         onRecordsUpdated: () => setState(() => _refreshNonce++),
+        onSwitchProfile: _showProfileSwitcherSheet,
       ),
       _buildHomeTab(),
       RoutineAndSafetyHub(
@@ -675,6 +911,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       (Icons.record_voice_over_rounded, _isBangla ? 'ভয়েস AI' : 'Voice AI'),
     ];
 
+    final activeName = _activePatient?['name']?.toString() ?? '';
+
     return ObsidianGlassScaffold(
       child: Scaffold(
         backgroundColor: Colors.transparent,
@@ -682,11 +920,41 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           elevation: 0,
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.shield_rounded, color: MedTrustColors.violetLight, size: 22),
-              SizedBox(width: 8),
-              Text('MedTrust', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 19, color: Colors.white)),
+              const Icon(Icons.shield_rounded, color: MedTrustColors.violetLight, size: 21),
+              const SizedBox(width: 6),
+              const Text('MedTrust', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Colors.white)),
+              if (activeName.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: GestureDetector(
+                    onTap: _showProfileSwitcherSheet,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              activeName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
+                            ),
+                          ),
+                          const Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: MedTrustColors.violetLight),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           actions: [
@@ -704,7 +972,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 await prefs.setBool('medtrust_bn', next);
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
                   color: MedTrustColors.violet.withValues(alpha: 0.25),
                   borderRadius: BorderRadius.circular(20),
@@ -712,13 +980,14 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                 ),
                 child: Text(
                   _isBangla ? 'বাংলা' : 'EN',
-                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                  style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
                 ),
               ),
             ),
             IconButton(
+              tooltip: 'Account & Settings',
               onPressed: _openSettingsSheet,
-              icon: const Icon(Icons.tune_rounded, color: MedTrustColors.violetLight),
+              icon: const Icon(Icons.account_circle_outlined, color: MedTrustColors.violetLight),
             ),
           ],
         ),

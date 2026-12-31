@@ -8,8 +8,18 @@ SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL,
+    identifier TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    preferred_language TEXT NOT NULL DEFAULT 'bn',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS patients (
     id TEXT PRIMARY KEY,
+    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     age INTEGER NOT NULL,
     sex TEXT NOT NULL DEFAULT 'other',
@@ -188,17 +198,42 @@ CREATE INDEX IF NOT EXISTS idx_graph_edges_tgt ON graph_edges(target_id);
 CREATE INDEX IF NOT EXISTS idx_meds_patient_status ON medications(patient_id, status);
 CREATE INDEX IF NOT EXISTS idx_labs_patient_code ON lab_biomarkers(patient_id, canonical_code, measured_date);
 
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id TEXT PRIMARY KEY,
+    patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT 'New Conversation',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id TEXT PRIMARY KEY,
     patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    session_id TEXT REFERENCES chat_sessions(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     structured_json TEXT,
     citations_json TEXT,
     emergency_json TEXT,
     trace_id TEXT,
+    is_voice INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS patient_documents (
+    id TEXT PRIMARY KEY,
+    patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doc_type TEXT NOT NULL DEFAULT 'other',
+    title TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    raw_file_path TEXT NOT NULL,
+    mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    source_record_id TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_chat_sessions_patient ON chat_sessions(patient_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_patient_docs_patient ON patient_documents(patient_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS rag_traces (
     id TEXT PRIMARY KEY,
@@ -216,12 +251,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
 """
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
 def init_db(db_path: Path | None = None) -> sqlite3.Connection:
     target = db_path or get_db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_SQL)
+    # Safe idempotent migrations for existing Supabase-restored databases
+    _ensure_column(conn, "patients", "user_id", "TEXT")
+    _ensure_column(conn, "chat_messages", "session_id", "TEXT")
+    _ensure_column(conn, "chat_messages", "is_voice", "INTEGER NOT NULL DEFAULT 0")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_patients_user_id ON patients(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_chat_messages_session ON chat_messages(session_id, created_at ASC)")
     conn.commit()
     return conn
 

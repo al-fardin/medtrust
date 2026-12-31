@@ -97,10 +97,29 @@ class SymptomCreate(BaseModel):
     logged_at: str | None = None
 
 
+class RegisterRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    identifier: str = Field(..., min_length=4, max_length=120)  # Email or Phone
+    password: str = Field(..., min_length=6, max_length=128)
+    age: int = Field(default=28, ge=0, le=125)
+    sex: Literal["male", "female", "other"] = "male"
+    preferred_language: Literal["bn", "en", "banglish"] = "bn"
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=4, max_length=120)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ChatSessionCreate(BaseModel):
+    title: str = Field(default="New Conversation", max_length=120)
+
+
 class ChatRequest(BaseModel):
     patient_id: str
     message: str = Field(..., min_length=1)
     language: Literal["bn", "en", "banglish"] = "bn"
+    session_id: str | None = None
 
 
 class KBTextCreate(BaseModel):

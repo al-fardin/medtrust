@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from app.db import get_conn
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.clinical_rules import run_deterministic_audit
 from app.services.rag_orchestrator import HybridClinicalRAGOrchestrator
 
@@ -11,12 +12,10 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 
 
 @router.post("/{patient_id}/run")
-async def run_safety_audit(patient_id: str):
+async def run_safety_audit(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
-        p_row = conn.execute("SELECT * FROM patients WHERE id = ?", (patient_id,)).fetchone()
-        if not p_row:
-            raise HTTPException(status_code=404, detail="Patient not found")
+        p_row = assert_patient_access(conn, patient_id, user)
         patient = {
             **dict(p_row),
             "is_pregnant": bool(p_row["is_pregnant"]),
@@ -78,9 +77,10 @@ async def run_safety_audit(patient_id: str):
 
 
 @router.get("/{patient_id}/history")
-def get_audit_history(patient_id: str):
+def get_audit_history(patient_id: str, user: dict | None = Depends(get_optional_user)):
     conn = get_conn()
     try:
+        assert_patient_access(conn, patient_id, user)
         rows = conn.execute(
             "SELECT * FROM safety_audits WHERE patient_id = ? ORDER BY created_at DESC LIMIT 10",
             (patient_id,),

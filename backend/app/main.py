@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from app.config import get_cors_origins, get_provider_chain, get_uploads_dir
 from app.db import get_conn
-from app.routers import audit, chat, compare, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms, voice
+from app.routers import audit, auth, chat, compare, documents, kb, labs, patients, prescriptions, reports, schedule, settings, symptoms, voice
+from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.kb_manager import KBManager
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
 from app.services.supabase_sync import SupabaseSyncService, trigger_background_sync
@@ -77,16 +78,16 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.3.1",
-            "build_number": 7,
+            "latest_version": "1.4.0",
+            "build_number": 8,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
             "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Fixed Android Voice Talk recording (switched to universal 16kHz PCM WAV), fixed Android loudspeaker AudioFocus playback, and enabled instant Guest Voice Talk!",
+            "release_notes": "Added Account Creation & Login at startup (strict per-user privacy), Profile-Wise Prescription/Lab Scanning & Document Gallery with zoom viewer, and AI Chat New/Clear/Previous History system.",
             "force_update": False,
         }
 
     @app.get("/api/files/{filename}")
-    def serve_uploaded_file(filename: str):
+    def serve_uploaded_file(filename: str, user: dict | None = Depends(get_optional_user)):
         # Strictly prevent path traversal, drive-letter escape (e.g. C:foo), and null-byte injection
         if any(bad in filename for bad in ("/", "\\", "..", ":", "\x00")) or not filename.strip():
             raise HTTPException(status_code=400, detail="Invalid filename")
@@ -94,6 +95,25 @@ def create_app() -> FastAPI:
         target = (uploads_root / filename).resolve()
         if not target.is_relative_to(uploads_root):
             raise HTTPException(status_code=400, detail="Invalid filename")
+
+        # Enforce multi-user isolation for any file owned by a registered user's patient profile
+        conn = get_conn()
+        try:
+            like_pat = f"%{filename}"
+            owner_patient_id = None
+            for tbl in ("prescriptions", "lab_reports", "patient_documents"):
+                row = conn.execute(
+                    f"SELECT patient_id FROM {tbl} WHERE raw_file_path LIKE ? LIMIT 1",
+                    (like_pat,),
+                ).fetchone()
+                if row:
+                    owner_patient_id = row["patient_id"]
+                    break
+            if owner_patient_id:
+                assert_patient_access(conn, owner_patient_id, user)
+        finally:
+            conn.close()
+
         if not target.exists():
             SupabaseSyncService().restore_upload_if_missing(filename)
         if not target.exists() or not target.is_file():
@@ -105,8 +125,10 @@ def create_app() -> FastAPI:
         return FileResponse(target, headers=headers)
 
     for router in (
+        auth.router,
         patients.router,
         prescriptions.router,
+        documents.router,
         schedule.router,
         labs.router,
         audit.router,
