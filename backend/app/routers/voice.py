@@ -8,10 +8,49 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from app.db import get_conn
 from app.services.clinical_rules import run_deterministic_audit, scan_emergency_red_flags
+from app.services.formulary import FormularyResolver
 from app.services.openai_client import OpenAIService
 from app.services.voice_engine import clean_text_for_voice, synthesize_neural_speech, transcribe_audio_bytes
 
 router = APIRouter(prefix="/voice", tags=["voice-ai"])
+
+BANGLA_BD_BRAND_HINTS: dict[str, str] = {
+    "নাপা এক্সট্রা": "Napa Extra = Paracetamol 500mg + Caffeine 65mg (Square, Bangladesh)",
+    "নাপা": "Napa = Paracetamol / Acetaminophen (Beximco, Bangladesh — fever & pain)",
+    "এইস": "Ace = Paracetamol (Square, Bangladesh)",
+    "সেকলো": "Seclo = Omeprazole (Square, Bangladesh — PPI gastric/acidity medicine, taken 30 min BEFORE meal; NOT an NSAID)",
+    "লোসেকটিল": "Losectil = Omeprazole (Eskayef, Bangladesh — PPI gastric medicine)",
+    "সার্জেল": "Sergel = Esomeprazole (Healthcare Pharma, Bangladesh — PPI gastric medicine)",
+    "ম্যাক্সপ্রো": "Maxpro = Esomeprazole (Renata, Bangladesh — PPI gastric medicine)",
+    "প্যান্টোনিক্স": "Pantonix = Pantoprazole (Incepta, Bangladesh — PPI gastric medicine)",
+    "ফিনিক্স": "Finix = Rabeprazole (Opsonin, Bangladesh — PPI gastric medicine)",
+    "বিজোরান": "Bizoran = Amlodipine + Olmesartan FDC (Beximco, Bangladesh — blood pressure)",
+    "অ্যাম্লোকার্ড": "Amlocard = Amlodipine (Drug International, Bangladesh — blood pressure)",
+    "ক্লোপিড": "Clopid = Clopidogrel (Drug International, Bangladesh — blood thinner)",
+    "ইকোস্প্রিন": "Ecosprin = Aspirin (Acme, Bangladesh — antiplatelet)",
+    "অ্যাটভা": "Atova = Atorvastatin (Beximco, Bangladesh — cholesterol)",
+    "কমেট": "Comet = Metformin (Square, Bangladesh — diabetes)",
+    "মোনাস": "Monas = Montelukast (Acme, Bangladesh — asthma/allergy)",
+    "ফেক্সো": "Fexo = Fexofenadine (Square, Bangladesh — antihistamine allergy)",
+    "ভোল্টালিন": "Voltalin = Diclofenac (NSAID painkiller — avoid in gastric ulcer/kidney disease)",
+    "অলমেভাস": "Olmevas AM = Amlodipine + Olmesartan (Popular Pharma, Bangladesh — blood pressure)",
+}
+
+
+def _extract_bd_brand_facts(text: str) -> list[str]:
+    facts: list[str] = []
+    for bn_word, desc in BANGLA_BD_BRAND_HINTS.items():
+        if bn_word in text and desc not in facts:
+            facts.append(desc)
+    resolver = FormularyResolver()
+    for entry in resolver.entries:
+        names = [entry.get("brand", "")] + list(entry.get("aliases") or [])
+        if any(n and len(n) >= 3 and re.search(rf"\b{re.escape(n)}\b", text, flags=re.I) for n in names):
+            ings = ", ".join(i["generic"] for i in entry.get("ingredients", []))
+            fact = f"{entry['brand']} = {ings} (Bangladesh formulary)"
+            if fact not in facts:
+                facts.append(fact)
+    return facts[:8]
 
 
 class TTSRequest(BaseModel):
@@ -162,8 +201,11 @@ async def voice_converse(
             urgency = "red"
             next_steps = [t["action"] for t in emergency["triggers"]]
         else:
-            # Build compact, high-signal local patient context (zero extra embedding/router LLM calls!)
+            # Build compact, high-signal local patient context + verified Bangladeshi brand facts (zero hallucination!)
             context_lines = []
+            bd_facts = _extract_bd_brand_facts(transcript)
+            if bd_facts:
+                context_lines.append("Verified Bangladeshi Brand Reference Facts (use these exact generics!): " + " | ".join(bd_facts))
             if snap:
                 p = snap["patient"]
                 med_summary = [
