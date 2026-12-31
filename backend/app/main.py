@@ -57,7 +57,10 @@ def create_app() -> FastAPI:
     def app_download_portal():
         portal_file = Path(__file__).resolve().parent / "static" / "download.html"
         if portal_file.exists():
-            return HTMLResponse(portal_file.read_text(encoding="utf-8"))
+            return HTMLResponse(
+                content=portal_file.read_text(encoding="utf-8"),
+                media_type="text/html; charset=utf-8",
+            )
         return HTMLResponse("<h1>MedTrust API</h1><p><a href='/api/health'>Health</a></p>")
 
     @app.get("/api/health")
