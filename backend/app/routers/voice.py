@@ -97,11 +97,18 @@ def _load_fast_patient_snapshot(conn, patient_id: str) -> dict | None:
             (patient_id,),
         ).fetchall()
     ]
+    rxs = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM prescriptions WHERE patient_id = ? ORDER BY prescribed_date DESC LIMIT 10",
+            (patient_id,),
+        ).fetchall()
+    ]
     hist = conn.execute(
         "SELECT role, content FROM chat_messages WHERE patient_id = ? ORDER BY created_at DESC LIMIT 6",
         (patient_id,),
     ).fetchall()
-    return {"patient": patient, "meds": meds, "labs": labs, "history": list(reversed(hist))}
+    return {"patient": patient, "meds": meds, "labs": labs, "prescriptions": rxs, "history": list(reversed(hist))}
 
 
 @router.post("/transcribe")
@@ -185,9 +192,9 @@ async def voice_converse(
 
         # Instant deterministic emergency & clinical safety check (< 5ms!)
         emergency = scan_emergency_red_flags(
-            transcript,
-            snap["labs"] if snap else [],
-            snap["patient"] if snap else None,
+            text=transcript,
+            vitals=None,
+            biomarkers=snap["labs"] if snap else [],
         )
 
         if emergency["triggered"]:
@@ -216,14 +223,15 @@ async def voice_converse(
                     f"{b['test_name']}: {b['value_numeric']} {b['unit']} ({b['status']})"
                     for b in snap["labs"][:6]
                 ]
-                audit = run_deterministic_audit(p, snap["meds"], snap["labs"])
+                audit = run_deterministic_audit(p, snap["meds"], snap["labs"], snap["prescriptions"])
+                af = audit.get("findings") if isinstance(audit.get("findings"), dict) else audit
                 top_risks = [
                     f["title"]
                     for f in (
-                        audit["findings"]["allergy_alerts"]
-                        + audit["findings"]["duplicate_ingredients"]
-                        + audit["findings"]["drug_drug_interactions"]
-                        + audit["findings"]["drug_lab_contraindications"]
+                        (af.get("allergy_alerts") or [])
+                        + (af.get("duplicate_ingredients") or [])
+                        + (af.get("drug_drug_interactions") or [])
+                        + (af.get("drug_lab_contraindications") or [])
                     )[:4]
                 ]
                 context_lines.append(

@@ -1,5 +1,7 @@
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
-from app.main import app
+from app.main import app, create_app
 from app.services.voice_engine import clean_text_for_voice
 
 
@@ -20,3 +22,26 @@ def test_app_version_endpoint_reports_v131():
     data = r.json()
     assert data["latest_version"] == "1.3.1"
     assert "medtrust-app" in data["download_url"]
+
+
+def test_voice_converse_registered_patient_returns_200(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("MEDTRUST_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MEDTRUST_ENV_FILE", str(tmp_path / "missing.env"))
+    test_app = create_app()
+    with TestClient(test_app) as client:
+        p = client.post("/api/patients", json={"name": "Voice User", "age": 32, "sex": "male", "preferred_language": "bn"}).json()
+        pid = p["id"]
+        with (
+            patch("app.routers.voice.transcribe_audio_bytes", return_value={"transcript": "নাপা আর সেকলো খাওয়া যাবে?", "language_detected": "bn", "provider": "openai:gpt-transcribe"}),
+            patch("app.routers.voice.OpenAIService.chat_json", return_value={"reply": "হ্যাঁ, সাধারণত নাপা আর সেকলো একসাথে খাওয়া যায়।", "urgency": "green", "next_steps": []}),
+            patch("app.routers.voice.synthesize_neural_speech", new=AsyncMock(return_value={"audio_base64": "SUQz", "mime_type": "audio/mpeg", "voice_used": "gpt-4o-mini-tts:coral"})),
+        ):
+            r = client.post(
+                "/api/voice/converse",
+                data={"patient_id": pid, "language": "bn", "voice_preset": "nabanita"},
+                files={"file": ("voice.wav", b"RIFF" + b"\x00" * 500, "audio/wav")},
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert body["stt_provider"] == "openai:gpt-transcribe"
+            assert "নাপা" in body["reply_text"]
