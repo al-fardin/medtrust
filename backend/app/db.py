@@ -248,6 +248,21 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS medex_catalog_cache (
+    id TEXT PRIMARY KEY,
+    brand_name TEXT NOT NULL,
+    brand_lower TEXT NOT NULL,
+    dosage_form TEXT NOT NULL DEFAULT '',
+    strength TEXT NOT NULL DEFAULT '',
+    generic_raw TEXT NOT NULL,
+    manufacturer TEXT NOT NULL DEFAULT '',
+    unit_price_bdt TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_medex_cache_brand ON medex_catalog_cache(brand_lower);
 """
 
 

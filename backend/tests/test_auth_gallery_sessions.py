@@ -6,6 +6,7 @@ from app.main import create_app
 
 def _make_client(tmp_path, monkeypatch) -> TestClient:
     monkeypatch.setenv("MEDTRUST_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MEDTRUST_ENV_FILE", str(tmp_path / "missing.env"))
     monkeypatch.setenv("OPENAI_API_KEY", "")
     monkeypatch.setenv("SUPABASE_URL", "")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "")

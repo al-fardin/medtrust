@@ -3,9 +3,19 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 from app.db import get_conn
+from app.services.medex_catalog import get_medex_catalog
 from app.services.medex_compare import compare_two_medicines, resolve_medicine_3tier
 
 router = APIRouter(prefix="/compare", tags=["medicine-compare"])
+
+
+@router.get("/catalog-stats")
+def catalog_stats():
+    conn = get_conn()
+    try:
+        return get_medex_catalog(conn).stats()
+    finally:
+        conn.close()
 
 
 class CompareMedicinesIn(BaseModel):

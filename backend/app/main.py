@@ -11,6 +11,7 @@ from app.routers import audit, auth, chat, compare, documents, kb, labs, patient
 from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.kb_manager import KBManager
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
+from app.services.medex_catalog import get_medex_catalog
 from app.services.supabase_sync import SupabaseSyncService, trigger_background_sync
 
 
@@ -22,6 +23,7 @@ async def lifespan(_app: FastAPI):
     try:
         KBManager().seed_clinical_kb(conn)
         ClinicalKnowledgeGraph().sync_from_seed(conn)
+        get_medex_catalog(conn)
     finally:
         conn.close()
     yield

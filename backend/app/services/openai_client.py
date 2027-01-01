@@ -188,8 +188,14 @@ class OpenAIService:
         safe_user = scrub_pii_from_text(user_prompt, patient)
 
         for spec in providers:
-            model = spec["router_model"] if model_role == "router" else spec["chat_model"]
-            fast_mode = model_role in {"router", "voice"}
+            if model_role == "spell":
+                # Ultra-fast, low-cost/free model ONLY for tough spelling disambiguation against local catalog
+                model = "gpt-4o-mini" if spec["name"] == "openai" else spec["router_model"]
+            elif model_role == "router":
+                model = spec["router_model"]
+            else:
+                model = spec["chat_model"]
+            fast_mode = model_role in {"router", "voice", "spell"}
             client = self._make_client(spec)
             try:
                 kw = self._completion_kwargs(model, temperature=temperature, fast_reasoning=fast_mode)
