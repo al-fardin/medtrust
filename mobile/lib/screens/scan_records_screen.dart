@@ -1396,9 +1396,33 @@ class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
                             ),
                             IconButton(
                               onPressed: () async {
-                                await widget.api.deletePrescription(rx['id'].toString());
-                                await _loadAll();
-                                widget.onRecordsUpdated();
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    backgroundColor: const Color(0xFF1A0F30),
+                                    title: Text(bn ? 'প্রেসক্রিপশন মুছবেন?' : 'Delete Prescription?'),
+                                    content: Text(
+                                      bn ? 'এই প্রেসক্রিপশন ও এর ওষুধগুলো প্রোফাইল থেকে মুছে যাবে।' : 'This prescription and its medicines will be removed from this profile.',
+                                      style: const TextStyle(color: MedTrustColors.textSecondary),
+                                    ),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text(bn ? 'বাতিল' : 'Cancel')),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(backgroundColor: MedTrustColors.rose),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: Text(bn ? 'মুছুন' : 'Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
+                                try {
+                                  await widget.api.deletePrescription(rx['id'].toString());
+                                  await _loadAll();
+                                  widget.onRecordsUpdated();
+                                } catch (e) {
+                                  if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+                                }
                               },
                               icon: const Icon(Icons.delete_outline_rounded, size: 19, color: MedTrustColors.textMuted),
                             ),
@@ -1522,9 +1546,33 @@ class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
                             ),
                             IconButton(
                               onPressed: () async {
-                                await widget.api.deleteLab(rep['id'].toString());
-                                await _loadAll();
-                                widget.onRecordsUpdated();
+                                final ok = await showDialog<bool>(
+                                  context: context,
+                                  builder: (dCtx) => AlertDialog(
+                                    backgroundColor: const Color(0xFF1A0F30),
+                                    title: Text(bn ? 'ল্যাব রিপোর্ট মুছবেন?' : 'Delete Lab Report?'),
+                                    content: Text(
+                                      bn ? 'এই ল্যাব রিপোর্টটি প্রোফাইল থেকে স্থায়ীভাবে মুছে যাবে।' : 'This lab report will be permanently removed from this profile.',
+                                      style: const TextStyle(color: MedTrustColors.textSecondary),
+                                    ),
+                                    actions: [
+                                      TextButton(onPressed: () => Navigator.pop(dCtx, false), child: Text(bn ? 'বাতিল' : 'Cancel')),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(backgroundColor: MedTrustColors.rose),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: Text(bn ? 'মুছুন' : 'Delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (ok != true) return;
+                                try {
+                                  await widget.api.deleteLab(rep['id'].toString());
+                                  await _loadAll();
+                                  widget.onRecordsUpdated();
+                                } catch (e) {
+                                  if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+                                }
                               },
                               icon: const Icon(Icons.delete_outline_rounded, size: 19, color: MedTrustColors.textMuted),
                             ),

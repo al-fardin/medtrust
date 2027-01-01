@@ -92,7 +92,8 @@ class _RoutineAndSafetyHubState extends State<RoutineAndSafetyHub> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.activePatient?['id'] != widget.activePatient?['id'] ||
         oldWidget.refreshNonce != widget.refreshNonce ||
-        oldWidget.api.baseUrl != widget.api.baseUrl) {
+        oldWidget.api.baseUrl != widget.api.baseUrl ||
+        oldWidget.api.authToken != widget.api.authToken) {
       _load();
     }
   }
@@ -116,7 +117,7 @@ class _RoutineAndSafetyHubState extends State<RoutineAndSafetyHub> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _err = e.toString());
+      if (mounted) setState(() => _err = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

@@ -15,13 +15,19 @@ def test_clean_text_for_voice_removes_markdown_and_citations():
     assert "Napa" in cleaned
 
 
-def test_app_version_endpoint_reports_v131():
+def test_app_version_and_logo_endpoints():
     client = TestClient(app)
     r = client.get("/api/app/version")
     assert r.status_code == 200
     data = r.json()
-    assert data["latest_version"] == "1.3.1"
+    parts = [int(x) for x in data["latest_version"].split(".")]
+    assert len(parts) == 3 and parts >= [1, 4, 2]
     assert "medtrust-app" in data["download_url"]
+
+    logo = client.get("/medtrust-logo.png")
+    assert logo.status_code == 200
+    assert logo.headers["content-type"].startswith("image/png")
+    assert len(logo.content) > 10_000
 
 
 def test_voice_converse_registered_patient_returns_200(tmp_path: Path, monkeypatch):

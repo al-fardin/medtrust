@@ -100,6 +100,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     final savedBn = prefs.getBool('medtrust_bn') ?? false;
     final savedToken = prefs.getString('medtrust_auth_token');
     final savedUserRaw = prefs.getString('medtrust_user_json');
+    final savedPatsRaw = prefs.getString('medtrust_patients_json');
     final savedPatId = prefs.getString('medtrust_active_patient_id');
 
     Map<String, dynamic>? cachedUser;
@@ -108,6 +109,20 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         cachedUser = Map<String, dynamic>.from(jsonDecode(savedUserRaw) as Map);
       } catch (_) {}
     }
+    List<Map<String, dynamic>> cachedPats = [];
+    if (savedPatsRaw != null && savedPatsRaw.isNotEmpty) {
+      try {
+        cachedPats = List<Map<String, dynamic>>.from(
+          (jsonDecode(savedPatsRaw) as List).map((e) => Map<String, dynamic>.from(e as Map)),
+        );
+      } catch (_) {}
+    }
+    Map<String, dynamic>? cachedActive;
+    if (cachedPats.isNotEmpty) {
+      cachedActive = (savedPatId != null && cachedPats.any((p) => p['id'] == savedPatId))
+          ? cachedPats.firstWhere((p) => p['id'] == savedPatId)
+          : cachedPats.first;
+    }
 
     if (mounted) {
       setState(() {
@@ -115,6 +130,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
         _api.authToken = savedToken;
         _isBangla = savedBn;
         _currentUser = cachedUser;
+        _patients = cachedPats;
+        _activePatient = cachedActive;
         _tabIndex = (savedToken != null && savedToken.isNotEmpty) ? 2 : 0;
         _booting = false;
       });
@@ -134,6 +151,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('medtrust_auth_token', token);
     await prefs.setString('medtrust_user_json', jsonEncode(user));
+    await prefs.setString('medtrust_patients_json', jsonEncode(patients));
     final firstPat = patients.isNotEmpty ? patients.first : null;
     if (firstPat != null) {
       await prefs.setString('medtrust_active_patient_id', firstPat['id'].toString());
@@ -200,6 +218,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('medtrust_auth_token');
     await prefs.remove('medtrust_user_json');
+    await prefs.remove('medtrust_patients_json');
     await prefs.remove('medtrust_active_patient_id');
     if (mounted) {
       setState(() {
@@ -412,6 +431,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
 
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('medtrust_user_json', jsonEncode(user));
+      await prefs.setString('medtrust_patients_json', jsonEncode(list));
 
       if (mounted) {
         setState(() {
@@ -759,12 +779,15 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(10),
+                    width: 48,
+                    height: 48,
                     decoration: BoxDecoration(
-                      color: MedTrustColors.violet.withValues(alpha: 0.25),
-                      borderRadius: BorderRadius.circular(16),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: MedTrustColors.violetLight.withValues(alpha: 0.55), width: 1.5),
                     ),
-                    child: const Icon(Icons.health_and_safety_rounded, color: MedTrustColors.violetLight, size: 28),
+                    child: ClipOval(
+                      child: Image.asset('assets/icon/medtrust_logo.png', fit: BoxFit.cover),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -966,8 +989,10 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
           elevation: 0,
           title: Row(
             children: [
-              const Icon(Icons.shield_rounded, color: MedTrustColors.violetLight, size: 21),
-              const SizedBox(width: 6),
+              ClipOval(
+                child: Image.asset('assets/icon/medtrust_logo.png', width: 28, height: 28, fit: BoxFit.cover),
+              ),
+              const SizedBox(width: 8),
               const Text('MedTrust', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: Colors.white)),
               if (activeName.isNotEmpty) ...[
                 const SizedBox(width: 8),

@@ -64,6 +64,13 @@ def create_app() -> FastAPI:
             )
         return HTMLResponse("<h1>MedTrust API</h1><p><a href='/api/health'>Health</a></p>")
 
+    @app.get("/medtrust-logo.png", include_in_schema=False)
+    def app_logo_png():
+        logo_file = Path(__file__).resolve().parent / "static" / "medtrust-logo.png"
+        if not logo_file.exists():
+            raise HTTPException(status_code=404, detail="Logo not found")
+        return FileResponse(logo_file, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
     @app.get("/api/health")
     def health():
         providers = [p["name"] for p in get_provider_chain()]
@@ -78,11 +85,11 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.4.1",
-            "build_number": 9,
+            "latest_version": "1.4.2",
+            "build_number": 10,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
             "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Instant Medicine Brand Compare without login/signup! All other personal features (Scan & Gallery, Profiles, Routine/Safety, Voice AI Chat) strictly require an account.",
+            "release_notes": "New Official MedTrust Doctor Cat (APC) App Icon across Android Home Screen, Login & Portal, plus stability & caching bug fixes.",
             "force_update": False,
         }
 

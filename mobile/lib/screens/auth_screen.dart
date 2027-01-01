@@ -189,18 +189,14 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                     const SizedBox(height: 8),
 
-                    // Brand Hero Emblem
+                    // Brand Hero Emblem (Official Doctor Cat APC Logo)
                     Center(
                       child: Container(
-                        width: 78,
-                        height: 78,
+                        width: 96,
+                        height: 96,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
-                          ),
+                          border: Border.all(color: MedTrustColors.violetLight.withValues(alpha: 0.65), width: 2),
                           boxShadow: [
                             BoxShadow(
                               color: MedTrustColors.violet.withValues(alpha: 0.55),
@@ -209,7 +205,12 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ],
                         ),
-                        child: const Icon(Icons.health_and_safety_rounded, color: Colors.white, size: 42),
+                        child: ClipOval(
+                          child: Image.asset(
+                            'assets/icon/medtrust_logo.png',
+                            fit: BoxFit.cover,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 16),

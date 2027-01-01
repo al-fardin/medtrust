@@ -160,6 +160,7 @@ class _CompareScreenState extends State<CompareScreen> {
                     spacing: 6,
                     runSpacing: 6,
                     children: med.normalizedIngredients
+                        .where((ing) => ing.trim().isNotEmpty)
                         .map((ing) => Container(
                               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                               decoration: BoxDecoration(
