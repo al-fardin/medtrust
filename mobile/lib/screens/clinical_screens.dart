@@ -16,11 +16,11 @@ class CloudNoticeCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Icon(Icons.cloud_sync_rounded, color: MedTrustColors.violetLight),
+              const Icon(Icons.wifi_off_rounded, color: MedTrustColors.violetLight),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  isBangla ? 'MedTrust ব্যাকএন্ড সার্ভার কানেক্ট করুন' : 'Connect Your MedTrust Server',
+                  isBangla ? 'সংযোগ পাওয়া যাচ্ছে না' : 'Unable to Connect',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
                 ),
               ),
@@ -29,19 +29,9 @@ class CloudNoticeCard extends StatelessWidget {
           const SizedBox(height: 8),
           Text(
             isBangla
-                ? 'Live MedEx ওষুধ যাচাই এখনই সরাসরি চলছে! সম্পূর্ণ প্রেসক্রিপশন রুটিন, সেফটি অডিট এবং এআই চ্যাট চালু করতে Settings থেকে আপনার MedTrust সার্ভার URL দিন।'
-                : 'Live MedEx Brand Comparison already works standalone! Connect your MedTrust Backend URL in Settings to unlock Profiles, OCR Scan, Peak Schedule, Safety Audits & Voice AI.',
+                ? 'অনুগ্রহ করে আপনার ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।'
+                : 'Please check your internet connection and try again in a moment.',
             style: const TextStyle(fontSize: 13, color: MedTrustColors.textSecondary, height: 1.45),
-          ),
-          const SizedBox(height: 14),
-          FilledButton.icon(
-            onPressed: onOpenSettings,
-            style: FilledButton.styleFrom(
-              backgroundColor: MedTrustColors.violet,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-            ),
-            icon: const Icon(Icons.settings_rounded, size: 18),
-            label: Text(isBangla ? 'সার্ভার সেটআপ করুন' : 'Configure Server URL'),
           ),
         ],
       ),

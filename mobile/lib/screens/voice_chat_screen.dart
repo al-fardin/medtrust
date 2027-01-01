@@ -690,8 +690,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
         setState(() {
           _thinking = false;
           _statusErr = widget.isBangla
-              ? 'ভয়েস প্রসেস করতে সমস্যা হয়েছে — আবার চেষ্টা করুন। ($e)'
-              : 'Voice conversation failed — please try again. ($e)';
+              ? 'ভয়েস প্রসেস করতে সমস্যা হয়েছে — অনুগ্রহ করে আবার চেষ্টা করুন।'
+              : 'Could not process voice right now — please try again.';
         });
       }
     }

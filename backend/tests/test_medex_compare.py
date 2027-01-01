@@ -174,3 +174,33 @@ def test_fuzzy_typo_correction_handles_1_2_letter_typos_safely():
     assert hit is not None
     assert hit["normalized_ingredients"] == ["omeprazole"]
     assert hit["corrected_from"] == "Seklo"
+
+
+def test_compare_same_therapeutic_class_different_generic_highlights_shared_purpose():
+    # Remmo 20 (Rabeprazole) vs Seclo 20 (Omeprazole): different generics, BOTH gastric PPIs!
+    med_a = {
+        "brand_name": "Remmo",
+        "dosage_form": "Tablet",
+        "generic_raw": "Rabeprazole Sodium",
+        "normalized_ingredients": ["rabeprazole"],
+        "strength": "20 mg",
+        "found": True,
+    }
+    med_b = {
+        "brand_name": "Seclo",
+        "dosage_form": "Capsule",
+        "generic_raw": "Omeprazole",
+        "normalized_ingredients": ["omeprazole"],
+        "strength": "20 mg",
+        "found": True,
+    }
+    res = compare_resolved_medicines(med_a, med_b)
+    assert res["verdict"] == "DIFFERENT_MEDICINE"
+    assert res["is_same_medicine"] is False
+    assert res["risk_level"] == "amber"
+    sim = res["therapeutic_similarity"]
+    assert sim["same_purpose"] is True
+    assert sim["same_drug_class"] is True
+    assert "গ্যাস্ট্রিক" in sim["similarity_note_bn"]
+    assert "gastric" in sim["similarity_note_en"].lower()
+    assert "গ্যাস্ট্রিক" in res["headline_bn"]

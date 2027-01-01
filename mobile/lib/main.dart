@@ -62,7 +62,6 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
   Map<String, dynamic>? _currentUser;
   List<Map<String, dynamic>> _patients = [];
   Map<String, dynamic>? _activePatient;
-  List<String> _providers = [];
   AppUpdateInfo? _pendingUpdate;
   DateTime? _lastUpdateCheck;
   bool _updateDialogShown = false;
@@ -422,7 +421,6 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
   Future<void> _syncServer({String? preferredPatientId}) async {
     if (!_api.hasServer || !_api.isAuthenticated) return;
     try {
-      final health = await _api.checkHealth();
       final me = await _api.fetchMe();
       final user = Map<String, dynamic>.from(me['user'] as Map? ?? {});
       final list = List<Map<String, dynamic>>.from(
@@ -435,7 +433,6 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
 
       if (mounted) {
         setState(() {
-          _providers = List<String>.from(health['llm_providers'] as List? ?? []);
           _currentUser = user;
           _patients = list;
           final targetId = preferredPatientId ?? _activePatient?['id']?.toString();
@@ -522,9 +519,6 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
   }
 
   Future<void> _openSettingsSheet() async {
-    final urlCtrl = TextEditingController(text: _api.baseUrl);
-    String? statusMsg;
-    bool testing = false;
     final bn = _isBangla;
 
     await showModalBottomSheet<void>(
@@ -534,149 +528,145 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Account, Server & Updates',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
-                      ),
-                    ),
-                    Text(
-                      'v${AppUpdateService.currentVersion}',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
-                    ),
-                  ],
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 18, 20, MediaQuery.of(ctx).viewInsets.bottom + 26),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
                 ),
-                const SizedBox(height: 12),
-
-                // Signed-In Account Card + Sign Out Button
-                if (_currentUser != null)
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      bn ? 'আমার অ্যাকাউন্ট' : 'My Account',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
+                    ),
+                  ),
                   Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.06),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      color: MedTrustColors.violet.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: MedTrustColors.violet,
-                          child: Text(
-                            (_currentUser!['full_name']?.toString() ?? 'U')[0].toUpperCase(),
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _currentUser!['full_name']?.toString() ?? '',
-                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white),
-                              ),
-                              Text(
-                                _currentUser!['identifier']?.toString() ?? '',
-                                style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: MedTrustColors.rose,
-                            side: BorderSide(color: MedTrustColors.rose.withValues(alpha: 0.55)),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          ),
-                          onPressed: () async {
-                            Navigator.pop(ctx);
-                            await _logout();
-                          },
-                          icon: const Icon(Icons.logout_rounded, size: 16),
-                          label: Text(bn ? 'লগআউট' : 'Sign Out', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                        ),
-                      ],
+                    child: Text(
+                      'v${AppUpdateService.currentVersion}',
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.violetLight),
                     ),
                   ),
-
-                const SizedBox(height: 14),
-                TextField(
-                  controller: urlCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Backend API URL',
-                    hintText: 'https://medtrust-api-llvz.onrender.com',
-                  ),
-                  keyboardType: TextInputType.url,
-                ),
-                if (statusMsg != null) ...[
-                  const SizedBox(height: 10),
-                  Text(statusMsg!, style: const TextStyle(fontSize: 12, color: MedTrustColors.emerald)),
                 ],
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: testing
-                            ? null
-                            : () async {
-                                setSheet(() => testing = true);
-                                try {
-                                  final tmp = MedTrustApiClient(baseUrl: urlCtrl.text.trim());
-                                  final h = await tmp.checkHealth();
-                                  final provs = (h['llm_providers'] as List? ?? []).join(', ');
-                                  setSheet(() => statusMsg = h['ok'] == true
-                                      ? 'Connected! AI Failover: ${provs.isEmpty ? "Deterministic" : provs.toUpperCase()}'
-                                      : h['message']?.toString());
-                                } catch (e) {
-                                  setSheet(() => statusMsg = 'Connection failed: $e');
-                                } finally {
-                                  setSheet(() => testing = false);
-                                }
-                              },
-                        child: const Text('Test'),
+              ),
+              const SizedBox(height: 14),
+
+              // Signed-In Account Card
+              if (_currentUser != null)
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                  ),
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 22,
+                        backgroundColor: MedTrustColors.violet,
+                        child: Text(
+                          (_currentUser!['full_name']?.toString() ?? 'U')[0].toUpperCase(),
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 16),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(backgroundColor: MedTrustColors.violet),
-                        onPressed: () async {
-                          final prefs = await SharedPreferences.getInstance();
-                          final cleaned = urlCtrl.text.trim();
-                          await prefs.setString('medtrust_server_url', cleaned);
-                          if (mounted) {
-                            setState(() => _api.baseUrl = cleaned.isEmpty ? defaultBackendUrl : cleaned);
-                          }
-                          await _syncServer();
-                          if (ctx.mounted) Navigator.pop(ctx);
-                        },
-                        child: const Text('Save'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _currentUser!['full_name']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _currentUser!['identifier']?.toString() ?? '',
+                              style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    _checkUpdatesSilently(showUpToDateToast: true);
-                  },
-                  icon: const Icon(Icons.system_update_rounded, size: 18, color: MedTrustColors.emerald),
-                  label: Text(bn ? 'নতুন আপডেট চেক করুন' : 'Check for App Updates'),
+
+              const SizedBox(height: 14),
+
+              // Quick Account Actions
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                tileColor: Colors.white.withValues(alpha: 0.05),
+                leading: const Icon(Icons.people_outline_rounded, color: MedTrustColors.violetLight),
+                title: Text(bn ? 'প্রোফাইল পরিবর্তন করুন' : 'Switch Health Profile', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  _activePatient?['name']?.toString() ?? (bn ? 'কোনো প্রোফাইল নেই' : 'No profile selected'),
+                  style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 12),
                 ),
-              ],
-            ),
+                trailing: const Icon(Icons.chevron_right_rounded, color: MedTrustColors.textMuted),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showProfileSwitcherSheet();
+                },
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                tileColor: Colors.white.withValues(alpha: 0.05),
+                leading: const Icon(Icons.system_update_rounded, color: MedTrustColors.emerald),
+                title: Text(bn ? 'অ্যাপ আপডেট চেক করুন' : 'Check for Updates', style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  bn ? 'সর্বশেষ ভার্সন ইনস্টল আছে কিনা দেখুন' : 'Make sure you have the latest MedTrust features',
+                  style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right_rounded, color: MedTrustColors.textMuted),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _checkUpdatesSilently(showUpToDateToast: true);
+                },
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: MedTrustColors.rose,
+                  side: BorderSide(color: MedTrustColors.rose.withValues(alpha: 0.55)),
+                  minimumSize: const Size.fromHeight(46),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _logout();
+                },
+                icon: const Icon(Icons.logout_rounded, size: 18),
+                label: Text(bn ? 'সাইন আউট করুন' : 'Sign Out', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                bn
+                    ? 'আপনার সব মেডিকেল রেকর্ড ও গ্যালারি নিরাপদে ও একান্তভাবে সংরক্ষিত।'
+                    : 'Your prescriptions, reports, and conversations remain private to your account.',
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: MedTrustColors.textMuted),
+              ),
+            ],
           ),
         ),
       ),
@@ -799,10 +789,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
                           style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Colors.white),
                         ),
                         Text(
-                          _providers.isNotEmpty
-                              ? 'Private Vault • Cloud AI (${_providers.first.toUpperCase()})'
-                              : 'Private Medical Vault • Supabase Sync',
-                          style: const TextStyle(fontSize: 11, color: MedTrustColors.emerald),
+                          bn ? 'আপনার ব্যক্তিগত স্বাস্থ্য সঙ্গী' : 'Your personal health companion',
+                          style: const TextStyle(fontSize: 12, color: MedTrustColors.textSecondary),
                         ),
                       ],
                     ),
@@ -844,8 +832,8 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
             children: [
               Expanded(
                 child: Text(
-                  bn ? 'আপনার প্রোফাইলসমূহ (আলাদা ডকুমেন্ট ও চ্যাট)' : 'Your Health Profiles (Isolated Vaults)',
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
+                  bn ? 'স্বাস্থ্য প্রোফাইলসমূহ' : 'Health Profiles',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white),
                 ),
               ),
               TextButton.icon(

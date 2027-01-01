@@ -47,6 +47,54 @@ class MedicineProfile {
   }
 }
 
+class TherapeuticSimilarity {
+  final bool samePurpose;
+  final bool sameDrugClass;
+  final String prescribedPurposeEn;
+  final String prescribedPurposeBn;
+  final String pharmacyPurposeEn;
+  final String pharmacyPurposeBn;
+  final String prescribedClassEn;
+  final String prescribedClassBn;
+  final String pharmacyClassEn;
+  final String pharmacyClassBn;
+  final String similarityNoteEn;
+  final String similarityNoteBn;
+
+  const TherapeuticSimilarity({
+    this.samePurpose = false,
+    this.sameDrugClass = false,
+    this.prescribedPurposeEn = '',
+    this.prescribedPurposeBn = '',
+    this.pharmacyPurposeEn = '',
+    this.pharmacyPurposeBn = '',
+    this.prescribedClassEn = '',
+    this.prescribedClassBn = '',
+    this.pharmacyClassEn = '',
+    this.pharmacyClassBn = '',
+    this.similarityNoteEn = '',
+    this.similarityNoteBn = '',
+  });
+
+  factory TherapeuticSimilarity.fromJson(Map<String, dynamic>? j) {
+    if (j == null) return const TherapeuticSimilarity();
+    return TherapeuticSimilarity(
+      samePurpose: j['same_purpose'] == true,
+      sameDrugClass: j['same_drug_class'] == true,
+      prescribedPurposeEn: (j['prescribed_purpose_en'] ?? '').toString(),
+      prescribedPurposeBn: (j['prescribed_purpose_bn'] ?? '').toString(),
+      pharmacyPurposeEn: (j['pharmacy_purpose_en'] ?? '').toString(),
+      pharmacyPurposeBn: (j['pharmacy_purpose_bn'] ?? '').toString(),
+      prescribedClassEn: (j['prescribed_class_en'] ?? '').toString(),
+      prescribedClassBn: (j['prescribed_class_bn'] ?? '').toString(),
+      pharmacyClassEn: (j['pharmacy_class_en'] ?? '').toString(),
+      pharmacyClassBn: (j['pharmacy_class_bn'] ?? '').toString(),
+      similarityNoteEn: (j['similarity_note_en'] ?? '').toString(),
+      similarityNoteBn: (j['similarity_note_bn'] ?? '').toString(),
+    );
+  }
+}
+
 class MedicineCompareOutcome {
   final String verdict;
   final bool isSameMedicine;
@@ -55,6 +103,7 @@ class MedicineCompareOutcome {
   final String headlineBn;
   final String explanationEn;
   final String explanationBn;
+  final TherapeuticSimilarity similarity;
   final List<String> matchedIngredients;
   final List<String> missingInPharmacy;
   final List<String> extraInPharmacy;
@@ -71,6 +120,7 @@ class MedicineCompareOutcome {
     required this.headlineBn,
     required this.explanationEn,
     required this.explanationBn,
+    this.similarity = const TherapeuticSimilarity(),
     required this.matchedIngredients,
     required this.missingInPharmacy,
     required this.extraInPharmacy,
@@ -89,6 +139,7 @@ class MedicineCompareOutcome {
       headlineBn: (j['headline_bn'] ?? '').toString(),
       explanationEn: (j['explanation_en'] ?? '').toString(),
       explanationBn: (j['explanation_bn'] ?? '').toString(),
+      similarity: TherapeuticSimilarity.fromJson(j['therapeutic_similarity'] as Map<String, dynamic>?),
       matchedIngredients: (j['matched_ingredients'] as List? ?? []).map((e) => e.toString()).toList(),
       missingInPharmacy: (j['missing_in_pharmacy'] as List? ?? []).map((e) => e.toString()).toList(),
       extraInPharmacy: (j['extra_in_pharmacy'] as List? ?? []).map((e) => e.toString()).toList(),

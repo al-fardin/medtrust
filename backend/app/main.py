@@ -87,11 +87,11 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.4.2",
-            "build_number": 10,
+            "latest_version": "1.5.0",
+            "build_number": 11,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
             "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "New Official MedTrust Doctor Cat (APC) App Icon across Android Home Screen, Login & Portal, plus stability & caching bug fixes.",
+            "release_notes": "Clean consumer UI (removed all technical/server jargon), smarter therapeutic similarity insights (e.g. Remmo 20 & Seclo 20 both noted as gastric PPIs), and a redesigned side-by-side Medicine Comparison card.",
             "force_update": False,
         }
 

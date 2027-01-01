@@ -750,6 +750,309 @@ async def resolve_medicine_6tier(raw_query: str, conn: sqlite3.Connection | None
 resolve_medicine_3tier = resolve_medicine_6tier
 
 
+# Therapeutic Purpose & Drug Class Knowledge Map (Clinical Bilingual Summaries)
+THERAPEUTIC_CLASS_INFO: dict[str, dict[str, str]] = {
+    "ppi": {
+        "purpose_group": "gastric",
+        "purpose_en": "Gastric & Acidity Relief",
+        "purpose_bn": "গ্যাস্ট্রিক ও অ্যাসিডিটি কমানো",
+        "class_en": "Proton Pump Inhibitor (PPI)",
+        "class_bn": "গ্যাস্ট্রিক PPI গ্রুপ",
+    },
+    "h2_blocker": {
+        "purpose_group": "gastric",
+        "purpose_en": "Gastric & Acidity Relief",
+        "purpose_bn": "গ্যাস্ট্রিক ও অ্যাসিডিটি কমানো",
+        "class_en": "H2 Acid Blocker",
+        "class_bn": "H2 অ্যাসিড ব্লকার",
+    },
+    "antacid": {
+        "purpose_group": "gastric",
+        "purpose_en": "Gastric & Heartburn Relief",
+        "purpose_bn": "গ্যাস্ট্রিক ও বুকজ্বালা কমানো",
+        "class_en": "Antacid / Acid Neutralizer",
+        "class_bn": "অ্যান্টাসিড",
+    },
+    "antiemetic": {
+        "purpose_group": "nausea_gastric",
+        "purpose_en": "Nausea, Vomiting & Bloating",
+        "purpose_bn": "বমিভাব ও পেটফাঁপা কমানো",
+        "class_en": "Antiemetic / Prokinetic",
+        "class_bn": "বমিভাব ও হজম সহায়ক",
+    },
+    "arb": {
+        "purpose_group": "blood_pressure",
+        "purpose_en": "Blood Pressure Control",
+        "purpose_bn": "উচ্চ রক্তচাপ (প্রেসার) নিয়ন্ত্রণ",
+        "class_en": "ARB Blood Pressure Medicine",
+        "class_bn": "ARB প্রেসারের গ্রুপ",
+    },
+    "ccb": {
+        "purpose_group": "blood_pressure",
+        "purpose_en": "Blood Pressure Control",
+        "purpose_bn": "উচ্চ রক্তচাপ (প্রেসার) নিয়ন্ত্রণ",
+        "class_en": "Calcium Channel Blocker (CCB)",
+        "class_bn": "CCB প্রেসারের গ্রুপ",
+    },
+    "beta_blocker": {
+        "purpose_group": "blood_pressure",
+        "purpose_en": "Blood Pressure & Heart Rate",
+        "purpose_bn": "উচ্চ রক্তচাপ ও হার্ট রেট নিয়ন্ত্রণ",
+        "class_en": "Beta-Blocker",
+        "class_bn": "বিটা-ব্লকার গ্রুপ",
+    },
+    "acei": {
+        "purpose_group": "blood_pressure",
+        "purpose_en": "Blood Pressure Control",
+        "purpose_bn": "উচ্চ রক্তচাপ (প্রেসার) নিয়ন্ত্রণ",
+        "class_en": "ACE Inhibitor",
+        "class_bn": "ACE ইনহিবিটর গ্রুপ",
+    },
+    "diuretic": {
+        "purpose_group": "blood_pressure",
+        "purpose_en": "Blood Pressure & Fluid Retention",
+        "purpose_bn": "প্রেসার ও শরীরের অতিরিক্ত পানি কমানো",
+        "class_en": "Diuretic",
+        "class_bn": "ডাইইউরেটিক গ্রুপ",
+    },
+    "analgesic_paracetamol": {
+        "purpose_group": "pain_fever",
+        "purpose_en": "Fever & Mild Pain Relief",
+        "purpose_bn": "জ্বর ও সাধারণ ব্যথা কমানো",
+        "class_en": "Analgesic / Antipyretic",
+        "class_bn": "জ্বর ও ব্যথানাশক",
+    },
+    "nsaid": {
+        "purpose_group": "pain_fever",
+        "purpose_en": "Pain, Swelling & Inflammation",
+        "purpose_bn": "ব্যথা ও প্রদাহ কমানো",
+        "class_en": "NSAID Painkiller",
+        "class_bn": "NSAID ব্যথানাশক গ্রুপ",
+    },
+    "antihistamine": {
+        "purpose_group": "allergy",
+        "purpose_en": "Allergy, Sneezing & Cold",
+        "purpose_bn": "অ্যালার্জি, সর্দি ও চুলকানি",
+        "class_en": "Antihistamine (Allergy)",
+        "class_bn": "অ্যান্টিহিস্টামিন (অ্যালার্জি) গ্রুপ",
+    },
+    "statin": {
+        "purpose_group": "cholesterol",
+        "purpose_en": "Cholesterol & Heart Protection",
+        "purpose_bn": "কোলেস্টেরল নিয়ন্ত্রণ",
+        "class_en": "Statin (Lipid-Lowering)",
+        "class_bn": "স্ট্যাটিন কোলেস্টেরল গ্রুপ",
+    },
+    "diabetes_oral": {
+        "purpose_group": "diabetes",
+        "purpose_en": "Blood Sugar (Diabetes) Control",
+        "purpose_bn": "ডায়াবেটিস (সুগার) নিয়ন্ত্রণ",
+        "class_en": "Oral Antidiabetic",
+        "class_bn": "ডায়াবেটিসের ওষুধ",
+    },
+    "antibiotic_ceph": {
+        "purpose_group": "antibiotic",
+        "purpose_en": "Bacterial Infection (Antibiotic)",
+        "purpose_bn": "ব্যাকটেরিয়াল ইনফেকশন (অ্যান্টিবায়োটিক)",
+        "class_en": "Cephalosporin Antibiotic",
+        "class_bn": "সেফালোস্পোরিন অ্যান্টিবায়োটিক",
+    },
+    "antibiotic_pen": {
+        "purpose_group": "antibiotic",
+        "purpose_en": "Bacterial Infection (Antibiotic)",
+        "purpose_bn": "ব্যাকটেরিয়াল ইনফেকশন (অ্যান্টিবায়োটিক)",
+        "class_en": "Penicillin Antibiotic",
+        "class_bn": "পেনিসিলিন অ্যান্টিবায়োটিক",
+    },
+    "antibiotic_macro": {
+        "purpose_group": "antibiotic",
+        "purpose_en": "Bacterial Infection (Antibiotic)",
+        "purpose_bn": "ব্যাকটেরিয়াল ইনফেকশন (অ্যান্টিবায়োটিক)",
+        "class_en": "Macrolide Antibiotic",
+        "class_bn": "ম্যাক্রোলাইড অ্যান্টিবায়োটিক",
+    },
+    "antibiotic_fq": {
+        "purpose_group": "antibiotic",
+        "purpose_en": "Bacterial Infection (Antibiotic)",
+        "purpose_bn": "ব্যাকটেরিয়াল ইনফেকশন (অ্যান্টিবায়োটিক)",
+        "class_en": "Fluoroquinolone Antibiotic",
+        "class_bn": "ফ্লুরোকুইনোলন অ্যান্টিবায়োটিক",
+    },
+    "antibiotic_nitro": {
+        "purpose_group": "antibiotic",
+        "purpose_en": "Infection / Amoebic Relief",
+        "purpose_bn": "ইনফেকশন ও আমাশয়ের ওষুধ",
+        "class_en": "Nitroimidazole Antimicrobial",
+        "class_bn": "অ্যান্টিমাইক্রোবিয়াল গ্রুপ",
+    },
+    "respiratory": {
+        "purpose_group": "respiratory",
+        "purpose_en": "Asthma, Breathing & Allergy",
+        "purpose_bn": "অ্যাজমা ও শ্বাসকষ্ট নিয়ন্ত্রণ",
+        "class_en": "Respiratory / Bronchodilator",
+        "class_bn": "শ্বাসকষ্ট ও অ্যাজমার ওষুধ",
+    },
+    "antiplatelet": {
+        "purpose_group": "antiplatelet",
+        "purpose_en": "Blood Clot Prevention (Heart)",
+        "purpose_bn": "রক্ত পাতলা রাখা (হার্ট সুরক্ষা)",
+        "class_en": "Antiplatelet",
+        "class_bn": "অ্যান্টিপ্লেটলেট গ্রুপ",
+    },
+    "thyroid": {
+        "purpose_group": "thyroid",
+        "purpose_en": "Thyroid Hormone Balance",
+        "purpose_bn": "থাইরয়েড হরমোন নিয়ন্ত্রণ",
+        "class_en": "Thyroid Hormone",
+        "class_bn": "থাইরয়েডের ওষুধ",
+    },
+    "vitamin": {
+        "purpose_group": "vitamin",
+        "purpose_en": "Vitamin & Mineral Supplement",
+        "purpose_bn": "ভিটামিন ও মিনারেল সাপ্লিমেন্ট",
+        "class_en": "Nutritional Supplement",
+        "class_bn": "ভিটামিন সাপ্লিমেন্ট",
+    },
+}
+
+MOLECULE_TO_CLASS: dict[str, str] = {
+    # Gastric PPIs
+    "omeprazole": "ppi", "esomeprazole": "ppi", "pantoprazole": "ppi",
+    "rabeprazole": "ppi", "lansoprazole": "ppi", "dexlansoprazole": "ppi",
+    "ilaprazole": "ppi", "vonoprazan": "ppi",
+    # H2 Blockers & Antacids
+    "famotidine": "h2_blocker", "ranitidine": "h2_blocker", "cimetidine": "h2_blocker",
+    "aluminium hydroxide": "antacid", "magnesium hydroxide": "antacid", "simethicone": "antacid",
+    "sodium alginate": "antacid", "sucralfate": "antacid", "magaldrate": "antacid",
+    # Antiemetics
+    "domperidone": "antiemetic", "ondansetron": "antiemetic", "metoclopramide": "antiemetic", "palonosetron": "antiemetic",
+    # Blood Pressure
+    "losartan": "arb", "olmesartan": "arb", "valsartan": "arb", "telmisartan": "arb",
+    "irbesartan": "arb", "candesartan": "arb", "azilsartan": "arb",
+    "amlodipine": "ccb", "s amlodipine": "ccb", "cilnidipine": "ccb", "nifedipine": "ccb", "felodipine": "ccb", "benidipine": "ccb",
+    "bisoprolol": "beta_blocker", "atenolol": "beta_blocker", "metoprolol": "beta_blocker",
+    "propranolol": "beta_blocker", "nebivolol": "beta_blocker", "carvedilol": "beta_blocker",
+    "ramipril": "acei", "enalapril": "acei", "lisinopril": "acei", "perindopril": "acei",
+    "hydrochlorothiazide": "diuretic", "furosemide": "diuretic", "spironolactone": "diuretic", "indapamide": "diuretic", "torsemide": "diuretic",
+    # Pain / Fever / NSAIDs
+    "paracetamol": "analgesic_paracetamol", "caffeine": "analgesic_paracetamol",
+    "ibuprofen": "nsaid", "naproxen": "nsaid", "diclofenac": "nsaid", "ketorolac": "nsaid",
+    "aceclofenac": "nsaid", "etoricoxib": "nsaid", "celecoxib": "nsaid", "mefenamic acid": "nsaid",
+    "indomethacin": "nsaid", "dexibuprofen": "nsaid", "flurbiprofen": "nsaid", "meloxicam": "nsaid",
+    # Allergy / Antihistamines
+    "fexofenadine": "antihistamine", "cetirizine": "antihistamine", "levocetirizine": "antihistamine",
+    "loratadine": "antihistamine", "desloratadine": "antihistamine", "rupatadine": "antihistamine",
+    "bilastine": "antihistamine", "ebastine": "antihistamine", "chlorpheniramine": "antihistamine", "ketotifen": "antihistamine",
+    # Cholesterol Statins
+    "atorvastatin": "statin", "rosuvastatin": "statin", "simvastatin": "statin", "pitavastatin": "statin", "pravastatin": "statin",
+    # Diabetes
+    "metformin": "diabetes_oral", "glimepiride": "diabetes_oral", "gliclazide": "diabetes_oral",
+    "sitagliptin": "diabetes_oral", "vildagliptin": "diabetes_oral", "linagliptin": "diabetes_oral",
+    "empagliflozin": "diabetes_oral", "dapagliflozin": "diabetes_oral", "pioglitazone": "diabetes_oral", "glibenclamide": "diabetes_oral",
+    # Antibiotics
+    "cefixime": "antibiotic_ceph", "cefuroxime": "antibiotic_ceph", "cefpodoxime": "antibiotic_ceph",
+    "cephradine": "antibiotic_ceph", "cefadroxil": "antibiotic_ceph", "ceftriaxone": "antibiotic_ceph", "cephalexin": "antibiotic_ceph",
+    "amoxicillin": "antibiotic_pen", "flucloxacillin": "antibiotic_pen", "clavulanic acid": "antibiotic_pen", "ampicillin": "antibiotic_pen",
+    "azithromycin": "antibiotic_macro", "clarithromycin": "antibiotic_macro", "erythromycin": "antibiotic_macro",
+    "ciprofloxacin": "antibiotic_fq", "levofloxacin": "antibiotic_fq", "moxifloxacin": "antibiotic_fq", "ofloxacin": "antibiotic_fq",
+    "metronidazole": "antibiotic_nitro", "secnidazole": "antibiotic_nitro", "tinidazole": "antibiotic_nitro", "nitazoxanide": "antibiotic_nitro",
+    # Respiratory
+    "montelukast": "respiratory", "doxophylline": "respiratory", "salbutamol": "respiratory",
+    "budesonide": "respiratory", "formoterol": "respiratory", "fluticasone": "respiratory", "salmeterol": "respiratory", "theophylline": "respiratory",
+    # Antiplatelets & Thyroid & Vitamins
+    "aspirin": "antiplatelet", "clopidogrel": "antiplatelet", "prasugrel": "antiplatelet", "ticagrelor": "antiplatelet",
+    "levothyroxine": "thyroid",
+    "vitamin d3": "vitamin", "vitamin d2": "vitamin", "calcium": "vitamin", "iron": "vitamin", "folic acid": "vitamin", "zinc": "vitamin",
+}
+
+
+def _classify_medicine_purpose(ingredients: list[str]) -> dict[str, Any]:
+    classes: list[str] = []
+    groups: list[str] = []
+    for ing in ingredients or []:
+        norm = (ing or "").strip().lower()
+        cls = MOLECULE_TO_CLASS.get(norm)
+        if not cls:
+            # Partial token match for compound molecule names (e.g. "cefuroxime axetil")
+            first = norm.split()[0] if norm else ""
+            cls = MOLECULE_TO_CLASS.get(first)
+        if cls and cls in THERAPEUTIC_CLASS_INFO:
+            if cls not in classes:
+                classes.append(cls)
+            pg = THERAPEUTIC_CLASS_INFO[cls]["purpose_group"]
+            if pg not in groups:
+                groups.append(pg)
+    if not classes:
+        return {"classes": [], "groups": [], "purpose_en": "", "purpose_bn": "", "class_en": "", "class_bn": ""}
+    primary = THERAPEUTIC_CLASS_INFO[classes[0]]
+    return {
+        "classes": classes,
+        "groups": groups,
+        "purpose_en": primary["purpose_en"],
+        "purpose_bn": primary["purpose_bn"],
+        "class_en": primary["class_en"],
+        "class_bn": primary["class_bn"],
+    }
+
+
+def _build_therapeutic_similarity(
+    prescribed: dict[str, Any],
+    pharmacy: dict[str, Any],
+    same_generics: bool,
+) -> dict[str, Any]:
+    pa = _classify_medicine_purpose(prescribed.get("normalized_ingredients") or [])
+    pb = _classify_medicine_purpose(pharmacy.get("normalized_ingredients") or [])
+    shared_groups = [g for g in pa["groups"] if g in pb["groups"]]
+    shared_classes = [c for c in pa["classes"] if c in pb["classes"]]
+    same_purpose = bool(shared_groups) or same_generics
+    same_class = bool(shared_classes) or same_generics
+
+    bn_a = prescribed.get("brand_name") or "Prescribed"
+    bn_b = pharmacy.get("brand_name") or "Pharmacy"
+    gen_a = prescribed.get("generic_raw") or ""
+    gen_b = pharmacy.get("generic_raw") or ""
+
+    note_en = ""
+    note_bn = ""
+    if not same_generics and shared_classes:
+        cls_meta = THERAPEUTIC_CLASS_INFO[shared_classes[0]]
+        note_en = (
+            f"Shared Purpose: Both {bn_a} ({gen_a}) and {bn_b} ({gen_b}) belong to the same "
+            f"{cls_meta['class_en']} family used for {cls_meta['purpose_en'].lower()}. "
+            "However, their active generic molecules differ slightly in potency and dosing — confirm with your doctor or pharmacist before switching."
+        )
+        note_bn = (
+            f"কাজের মিল: {bn_a} ({gen_a}) এবং {bn_b} ({gen_b}) দুটিই একই {cls_meta['class_bn']}-এর ওষুধ এবং দুটিই {cls_meta['purpose_bn']}-এর কাজে ব্যবহৃত হয়। "
+            "তবে এদের মূল জেনেরিক আলাদা হওয়ায় মাত্রা ও শরীরে কাজ করার ধরনে কিছুটা পার্থক্য থাকতে পারে — তাই ডাক্তার বা ফার্মাসিস্টের পরামর্শ নিয়ে বদলানো নিরাপদ।"
+        )
+    elif not same_generics and shared_groups:
+        grp_meta = THERAPEUTIC_CLASS_INFO[pa["classes"][0]]
+        note_en = (
+            f"Shared Purpose: Both medicines are used for {grp_meta['purpose_en'].lower()}, "
+            f"but they belong to different drug classes ({pa['class_en']} vs {pb['class_en']}). "
+            "Do not swap them without your doctor's approval."
+        )
+        note_bn = (
+            f"কাজের মিল: দুটি ওষুধই {grp_meta['purpose_bn']}-এর জন্য ব্যবহৃত হয়, তবে এদের ওষুধের ধরন ও মূল উপাদান আলাদা ({pa['class_bn']} বনাম {pb['class_bn']})। "
+            "ডাক্তারের পরামর্শ ছাড়া নিজে বদলে নেবেন না।"
+        )
+
+    return {
+        "same_purpose": same_purpose,
+        "same_drug_class": same_class,
+        "prescribed_purpose_en": pa["purpose_en"],
+        "prescribed_purpose_bn": pa["purpose_bn"],
+        "pharmacy_purpose_en": pb["purpose_en"],
+        "pharmacy_purpose_bn": pb["purpose_bn"],
+        "prescribed_class_en": pa["class_en"],
+        "prescribed_class_bn": pa["class_bn"],
+        "pharmacy_class_en": pb["class_en"],
+        "pharmacy_class_bn": pb["class_bn"],
+        "similarity_note_en": note_en,
+        "similarity_note_bn": note_bn,
+    }
+
+
 def _form_group(dosage_form: str, raw_name: str) -> str:
     txt = f"{dosage_form} {raw_name}".lower()
     if any(k in txt for k in ("xr", "sr", "er", "cr", "mr", "extended", "sustained")):
@@ -823,9 +1126,11 @@ def compare_resolved_medicines(
     pa = prescribed.get("unit_price_bdt")
     pb = pharmacy.get("unit_price_bdt")
     if pa and pb:
-        price_note = f"MedEx Unit Price: {prescribed['brand_name']} ({pa}) vs {pharmacy['brand_name']} ({pb})"
+        price_note = f"Unit Price: {prescribed['brand_name']} ({pa}) vs {pharmacy['brand_name']} ({pb})"
     elif pa or pb:
-        price_note = f"MedEx Unit Price: {pa or pb}"
+        price_note = f"Unit Price: {pa or pb}"
+
+    similarity = _build_therapeutic_similarity(prescribed, pharmacy, same_generics=(set_a == set_b))
 
     # Case 1: Different active ingredient(s)!
     if set_a != set_b:
@@ -836,27 +1141,57 @@ def compare_resolved_medicines(
             diff_parts.append(f"Different/extra ingredient(s): {', '.join(m.title() for m in extra_in_b)}")
         diff_str = ". ".join(diff_parts)
 
+        # Highlight therapeutic similarity clearly when both treat the same condition (e.g., Remmo 20 vs Seclo 20 — both gastric PPIs!)
+        # Keep risk_level="red" whenever an active ingredient is missing from an FDC (e.g., Bizoran vs Amlocard) or unrelated drug.
+        is_same_single_class_swap = bool(
+            similarity["same_drug_class"] and len(set_a) == len(set_b) and not matched
+        )
+        if is_same_single_class_swap:
+            headline_en = f"Different Generic — Same {similarity['prescribed_purpose_en']} Family"
+            headline_bn = f"মূল জেনেরিক আলাদা — তবে দুটিই {similarity['prescribed_purpose_bn']}-এর ওষুধ"
+            exp_en = (
+                f"{prescribed['brand_name']} ({prescribed['generic_raw']}) and {pharmacy['brand_name']} ({pharmacy['generic_raw']}) "
+                f"are NOT identical generic equivalents. However, both belong to the same {similarity['prescribed_class_en']} group and work for "
+                f"{similarity['prescribed_purpose_en'].lower()}. Confirm with your doctor or pharmacist before switching."
+            )
+            exp_bn = (
+                f"{prescribed['brand_name']} ({prescribed['generic_raw']}) এবং {pharmacy['brand_name']} ({pharmacy['generic_raw']}) হুবহু একই জেনেরিক নয়। "
+                f"তবে দুটিই একই {similarity['prescribed_class_bn']}-এর ওষুধ এবং {similarity['prescribed_purpose_bn']}-এর জন্য কাজ করে। "
+                "বদলে খাওয়ার আগে ডাক্তার বা ফার্মাসিস্টের সাথে নিশ্চিত হয়ে নিন।"
+            )
+            risk_lvl = "amber"
+        else:
+            headline_en = "Different Medicine — Do NOT Auto-Substitute"
+            headline_bn = "এটি এক ওষুধ নয়! ডাক্তারের অনুমতি ছাড়া খাবেন না"
+            exp_en = (
+                f"{prescribed['brand_name']} contains [{prescribed['generic_raw']}], whereas {pharmacy['brand_name']} contains [{pharmacy['generic_raw']}]. "
+                f"{diff_str}. A pharmacy should not swap different generic molecules without your doctor's approval."
+            )
+            exp_bn = (
+                f"ডাক্তারের লেখা {prescribed['brand_name']}-এ আছে [{prescribed['generic_raw']}], কিন্তু ফার্মেসির দেওয়া {pharmacy['brand_name']}-এ আছে [{pharmacy['generic_raw']}]। "
+                "মূল উপাদান আলাদা হওয়ায় ডাক্তারের অনুমতি ছাড়া এটি বদলে খাওয়া নিরাপদ নয়।"
+            )
+            if similarity["same_purpose"] and similarity["prescribed_purpose_bn"]:
+                exp_en += f" Note: Both are used for {similarity['prescribed_purpose_en'].lower()}, but their active composition is different."
+                exp_bn += f" (উল্লেখ্য: দুটিই {similarity['prescribed_purpose_bn']}-এর কাজে ব্যবহৃত হয়, তবে ভেতরের উপাদান এক নয়।)"
+            risk_lvl = "red"
+
         return {
             "verdict": "DIFFERENT_MEDICINE",
             "is_same_medicine": False,
-            "risk_level": "red",
-            "headline_en": "Different Medicine — Do NOT Auto-Substitute",
-            "headline_bn": "এটি এক ওষুধ নয়! ডাক্তারের অনুমতি ছাড়া খাবেন না",
-            "explanation_en": (
-                f"{prescribed['brand_name']} contains [{prescribed['generic_raw']}], whereas {pharmacy['brand_name']} contains [{pharmacy['generic_raw']}]. "
-                f"{diff_str}. Even if they belong to a similar category, a pharmacy should NOT swap different generic molecules without your doctor's approval."
-            ),
-            "explanation_bn": (
-                f"ডাক্তারের লেখা {prescribed['brand_name']}-এ আছে [{prescribed['generic_raw']}], কিন্তু ফার্মেসির দেওয়া {pharmacy['brand_name']}-এ আছে [{pharmacy['generic_raw']}]। "
-                f"মূল উপাদান আলাদা হওয়ায় ডাক্তারের অনুমতি ছাড়া এটি বদলে খাওয়া নিরাপদ নয়।"
-            ),
+            "risk_level": risk_lvl,
+            "headline_en": headline_en,
+            "headline_bn": headline_bn,
+            "explanation_en": exp_en,
+            "explanation_bn": exp_bn,
+            "therapeutic_similarity": similarity,
             "matched_ingredients": matched,
             "missing_in_pharmacy": missing_in_b,
             "extra_in_pharmacy": extra_in_b,
             "strength_match": strength_match,
             "form_match": form_match,
             "price_note": price_note,
-            "pharmacist_question": f"My prescription lists {prescribed['brand_name']} ({prescribed['generic_raw']}), but this strip is {pharmacy['brand_name']} ({pharmacy['generic_raw']}). Please provide the exact same generic molecule or let me confirm with my doctor first.",
+            "pharmacist_question": f"My prescription lists {prescribed['brand_name']} ({prescribed['generic_raw']}), while this strip is {pharmacy['brand_name']} ({pharmacy['generic_raw']}). Can you give the exact same generic, or should I confirm with my doctor?",
             "prescribed": prescribed,
             "pharmacy": pharmacy,
         }
@@ -886,6 +1221,7 @@ def compare_resolved_medicines(
                 f"{prescribed['brand_name']} এবং {pharmacy['brand_name']} দুটোতেই [{prescribed['generic_raw']}] আছে, "
                 f"তবে {' এবং '.join(reason_bn)}। সঠিক পাওয়ারের ওষুধ না হওয়া পর্যন্ত বদলে খাবেন না।"
             ),
+            "therapeutic_similarity": similarity,
             "matched_ingredients": matched,
             "missing_in_pharmacy": [],
             "extra_in_pharmacy": [],
@@ -913,6 +1249,7 @@ def compare_resolved_medicines(
             f"{prescribed['brand_name']} এবং {pharmacy['brand_name']} দুটি আলাদা কোম্পানির ব্র্যান্ড হলেও এদের মূল অ্যাক্টিভ উপাদান "
             f"[{prescribed['generic_raw']}] এবং মাত্রা হুবহু এক। তবুও খাওয়ার আগে ওষুধের পাতার গায়ে লেখা পাওয়ার (mg) একবার মিলিয়ে নিন।"
         ),
+        "therapeutic_similarity": similarity,
         "matched_ingredients": matched,
         "missing_in_pharmacy": [],
         "extra_in_pharmacy": [],

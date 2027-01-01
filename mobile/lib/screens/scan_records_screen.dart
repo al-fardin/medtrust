@@ -111,8 +111,8 @@ class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
         _scanning = true;
         _error = null;
         _statusMsg = widget.isBangla
-            ? 'AI Vision দিয়ে প্রেসক্রিপশন পড়া হচ্ছে...'
-            : 'Reading handwritten prescription with AI Vision...';
+            ? 'প্রেসক্রিপশন পড়া হচ্ছে...'
+            : 'Reading prescription...';
       });
       final extracted = await widget.api.uploadPrescriptionPhoto(patientId: pid, filePath: picked.path);
       if (!mounted) return;
@@ -144,8 +144,8 @@ class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
         _scanning = true;
         _error = null;
         _statusMsg = widget.isBangla
-            ? 'AI Vision দিয়ে ল্যাব রিপোর্ট বিশ্লেষণ হচ্ছে...'
-            : 'Extracting lab biomarkers with AI Vision...';
+            ? 'ল্যাব রিপোর্ট বিশ্লেষণ হচ্ছে...'
+            : 'Reading lab report...';
       });
       final extracted = await widget.api.uploadLabPhoto(patientId: pid, filePath: picked.path);
       if (!mounted) return;
@@ -1135,8 +1135,8 @@ class _ScanRecordsScreenState extends State<ScanRecordsScreen> {
                       ),
                       Text(
                         bn
-                            ? 'সব স্ক্যান ও গ্যালারি শুধু এই প্রোফাইলে সেভ হবে'
-                            : 'All scans & gallery photos stay isolated to this profile',
+                            ? 'সব প্রেসক্রিপশন, রিপোর্ট ও ছবি এই প্রোফাইলে সংরক্ষিত হবে'
+                            : 'All prescriptions, reports & photos are saved under this profile',
                         style: const TextStyle(fontSize: 10, color: MedTrustColors.violetLight),
                       ),
                     ],
