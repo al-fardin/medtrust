@@ -24,7 +24,7 @@ class AppUpdateInfo {
 }
 
 class AppUpdateService {
-  static const String currentVersion = '1.5.0';
+  static const String currentVersion = '1.6.0';
   static const String defaultFastApkUrl =
       'https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk';
   static const String defaultUniversalApkUrl =

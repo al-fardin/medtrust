@@ -10,14 +10,16 @@ from app.services.openai_client import OpenAIService
 
 
 CLINICAL_STT_PROMPT_BN = (
-    "বাংলাদেশি রোগী বাংলা অথবা ইংরেজি মিশিয়ে কথা বলছেন। সাধারণ ওষুধের নাম: "
-    "নাপা, নাপা এক্সট্রা, সেকলো, সার্জেল, লোসেকটিল, ম্যাক্সপ্রো, বিজোরান, অ্যাম্লোকার্ড, ক্লোপিড, মোনাস, ফেক্সো, অ্যাটভা, কমেট, অলমেভাস এএম। "
-    "সাধারণ শব্দ: মাথা ব্যথা, জ্বর, গ্যাস্ট্রিক, প্রেশার, ডায়াবেটিস, ক্রিয়েটিনিন, প্রেসক্রিপশন, ল্যাব রিপোর্ট।"
+    "বাংলাদেশি রোগী বাংলা অথবা ইংরেজি মিশিয়ে কথা বলছেন। সাধারণ ওষুধ ও কোম্পানির নাম: "
+    "নাপা, নাপা এক্সট্রা, সেকলো, সার্জেল, লোসেকটিল, ম্যাক্সপ্রো, রেমো, অপটন, প্রোসেপ্টিন, বিজোরান, অ্যাম্লোকার্ড, ক্লোপিড, মোনাস, ফেক্সো, অ্যাটভা, কমেট, অলমেভাস এএম; "
+    "কোম্পানি: স্কয়ার, বেক্সিমকো, ইনসেপ্টা, এসকেএফ, রেনাটা, অপসোনিন, একমি, পপুলার, হেলথকেয়ার। "
+    "শহর ও বিভাগ: ঢাকা, ময়মনসিংহ, চট্টগ্রাম, সিলেট, রাজশাহী, খুলনা, বরিশাল, রংপুর, মেডিসিন স্পেশালিস্ট, কার্ডিওলজিস্ট, গাইনি, ডিপার্টমেন্ট হেড।"
 )
 
 CLINICAL_STT_PROMPT_EN = (
-    "Patient speaking naturally in English or Bengali about health, symptoms, and medicines like "
-    "Napa, Seclo, Sergel, Losectil, Bizoran, Amlocard, Clopid, Monas, Fexo, Atova, Comet, Maxpro, Olmevas AM."
+    "Patient speaking naturally in English or Bengali about Bangladeshi medicines, companies (Square, Beximco, Incepta, Renata, Eskayef), "
+    "brands (Napa, Seclo, Remmo, Opton, Proceptin, Sergel, Losectil, Bizoran, Amlocard, Clopid, Monas, Fexo, Atova, Comet, Maxpro, Olmevas AM), "
+    "and specialist doctors in Bangladesh (Dhaka, Mymensingh, Chattogram, Sylhet, Rajshahi, Khulna)."
 )
 
 BANGLA_RE = re.compile(r"[\u0980-\u09FF]")

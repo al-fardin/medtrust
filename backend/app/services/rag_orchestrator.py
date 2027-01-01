@@ -9,8 +9,10 @@ import uuid
 from typing import Any
 from app.config import get_runtime_settings
 from app.services.clinical_rules import run_deterministic_audit, scan_emergency_red_flags
+from app.services.doctor_search import build_doctor_rag_context
 from app.services.formulary import FormularyResolver
 from app.services.knowledge_graph import ClinicalKnowledgeGraph
+from app.services.medex_catalog import get_medex_catalog
 from app.services.openai_client import OpenAIService
 from app.services.vector_store import BM25AndVectorStore
 
@@ -654,6 +656,14 @@ class HybridClinicalRAGOrchestrator:
                 for it in top_evidence[:6]
             ) or "No specific prescription/lab records uploaded yet."
 
+            # Enrich with 21,000-brand Bangladesh MedEx Catalog RAG (company equivalents, exact mg, BDT price)
+            # AND Live Specialist Doctor Directory Search (Department Head / Professor ranked!) when asked!
+            medex_ctx = get_medex_catalog(conn).build_catalog_rag_context(query)
+            doctor_ctx = await build_doctor_rag_context(query, top_k=5)
+            extra_rag_blocks = "\n\n".join(b for b in (medex_ctx, doctor_ctx) if b)
+            if extra_rag_blocks:
+                evidence_block = f"{extra_rag_blocks}\n\n{evidence_block}"
+
             # Load recent 6 turns of chat history so follow-up questions feel genuinely conversational!
             hist_rows = conn.execute(
                 "SELECT role, content FROM chat_messages WHERE patient_id = ? ORDER BY created_at DESC LIMIT 6",
@@ -680,21 +690,25 @@ class HybridClinicalRAGOrchestrator:
                 )
 
             voice_style = (
-                "VOICE CONVERSATION MODE: Keep plain_summary and spoken_reply crisp, warm, and natural (2 to 4 short spoken sentences max — direct, helpful, zero rambling, zero bullet lists, zero [S1] tags!)."
+                "VOICE CONVERSATION MODE: Keep plain_summary and spoken_reply crisp, warm, and natural (2 to 4 short spoken sentences max — direct, helpful, zero rambling, zero [S1] tags!)."
                 if mode == "voice"
-                else "Keep plain_summary clear, natural, and direct (2 to 5 helpful sentences — no robotic boilerplate, no [S1] clutter, no unnecessary rambling)."
+                else (
+                    "Keep plain_summary clear, natural, well-structured, and direct (use clean numbered lines when listing top 5 doctors or medicine alternatives — zero robotic boilerplate, zero [S1] tags)."
+                )
             )
 
             sys_prompt = (
                 "You are MedTrust, a warm, empathetic, intelligent personal health & medication companion (like a knowledgeable Bangladeshi doctor friend you can talk to directly like ChatGPT Voice or Gemini Live).\n"
                 "CONVERSATION & CLINICAL RULES:\n"
-                "1. Understand the user's exact question — whether it is a casual greeting, a symptom question, a medicine timing/safety question, or about their prescriptions/labs — and answer directly, clearly, and realistically.\n"
-                "2. NEVER ramble, NEVER dump raw database labels or [S1]/[S2] tags, and NEVER say 'evidence pool not found' for normal everyday health questions. Use solid medical pharmacology knowledge grounded in the patient's profile & records below.\n"
-                "3. When patient prescriptions, labs, or safety interactions ARE present below, weave them naturally into your advice.\n"
-                "4. NEVER tell a patient to stop a physician-prescribed medicine on their own; advise confirming any change with their doctor.\n"
-                "5. If symptoms sound acute/dangerous (chest pain, breathing trouble, stroke signs, severe bleeding), calmly urge immediate emergency care.\n"
-                f"6. {voice_style}\n"
-                f"7. {lang_instruction}\n"
+                "1. Understand the user's exact question — whether it is a medicine equivalent/company question (e.g. 'Seclo 20 equivalent from Beximco'), a specialist doctor recommendation (e.g. 'Top 5 Medicine Specialists in Mymensingh'), a symptom question, or about their prescriptions/labs — and answer directly, accurately, and warmly.\n"
+                "2. When [VERIFIED BANGLADESH MEDEX CATALOG EVIDENCE] is provided below, ALWAYS use those EXACT verified brand names, exact matching generic name, exact matching mg strength, dosage form, company, and ৳ unit price! NEVER guess or invent brand names or prices.\n"
+                "3. When [LIVE VERIFIED BANGLADESH SPECIALIST DOCTORS] is provided below, present those EXACT verified doctors in ranked order starting from Department Head / Professor with their degrees & hospital, and briefly remind the user to verify chamber timings before visiting.\n"
+                "4. NEVER ramble, NEVER dump raw database labels or [S1]/[S2] tags, and NEVER say 'evidence pool not found' for normal everyday health questions.\n"
+                "5. When patient prescriptions, labs, or safety interactions ARE present below, weave them naturally into your advice.\n"
+                "6. NEVER tell a patient to stop a physician-prescribed medicine on their own; advise confirming any change with their doctor.\n"
+                "7. If symptoms sound acute/dangerous (chest pain, breathing trouble, stroke signs, severe bleeding), calmly urge immediate emergency care.\n"
+                f"8. {voice_style}\n"
+                f"9. {lang_instruction}\n"
                 "Return valid JSON ONLY: "
                 "{\"plain_summary\": str, \"spoken_reply\": str, \"urgency\": \"green\"|\"amber\"|\"red\", "
                 "\"urgency_label\": str, \"next_steps\": [str], \"doctor_questions\": [str], \"uncertainty_note\": str|null}"

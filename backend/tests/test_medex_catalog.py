@@ -80,3 +80,38 @@ def test_cheap_spell_helper_grounds_bangla_script_to_local_catalog():
         assert "amlodipine" in res["normalized_ingredients"]
         assert "olmesartan" in res["normalized_ingredients"]
         assert "Local Catalog" in res["source"]
+
+
+def test_catalog_rag_finds_beximco_equivalent_for_seclo_including_bangla_stt():
+    cat = get_medex_catalog()
+    # Both "বেক্সিমকোর" and speech-to-text phonetic "ম্যাক্সিমকোরে" must map to Beximco!
+    ctx1 = cat.build_catalog_rag_context("সেকলো ২০ স্কয়ার কোম্পানির, বেক্সিমকোর কোন ট্যাবলেট আছে?")
+    ctx2 = cat.build_catalog_rag_context("সেকলো তো স্কয়ার কোম্পানির, সেকলোর মতো ম্যাক্সিমকোরে কোন ট্যাবলেট আছে?")
+    for ctx in (ctx1, ctx2):
+        assert "Omeprazole" in ctx
+        assert "Beximco Pharmaceuticals" in ctx
+        assert ("Opton" in ctx) or ("Proceptin" in ctx)
+        assert "20 mg" in ctx
+
+
+def test_doctor_search_intent_and_department_head_ranking():
+    from app.services.doctor_search import detect_doctor_query, parse_doctorbangladesh_html
+
+    intent = detect_doctor_query("মেডিসিন স্পেশালিস্ট ময়মনসিংহ বিভাগে সেরা পাঁচজনের নাম বলো")
+    assert intent is not None
+    assert intent["specialty_slug"] == "medicine-specialist"
+    assert intent["city_slug"] == "mymensingh"
+
+    sample_html = """
+    <h3>Dr. Junior One</h3>
+    <ul><li>MBBS</li><li>Medicine Specialist</li><li>Consultant</li><li>Local Clinic</li></ul> (10)
+    <h3>Prof. Dr. Senior Head</h3>
+    <ul><li>MBBS, FCPS (Medicine), MD</li><li>Medicine Specialist</li><li>Professor &amp; Head, Department of Medicine</li><li>Mymensingh Medical College &amp; Hospital</li></ul> (90)
+    <h3>Dr. Assoc Two</h3>
+    <ul><li>MBBS, MD (Medicine)</li><li>Medicine Specialist</li><li>Associate Professor, Department of Medicine</li><li>Mymensingh Medical College &amp; Hospital</li></ul> (40)
+    """
+    ranked = parse_doctorbangladesh_html(sample_html, "https://www.doctorbangladesh.com/medicine-specialist-mymensingh/")
+    assert len(ranked) == 3
+    assert ranked[0]["name"] == "Prof. Dr. Senior Head"
+    assert ranked[1]["name"] == "Dr. Assoc Two"
+    assert ranked[2]["name"] == "Dr. Junior One"

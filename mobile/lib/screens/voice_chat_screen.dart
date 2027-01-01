@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import '../services/medtrust_api.dart';
@@ -697,8 +698,8 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
     }
   }
 
-  Future<void> _sendTextMessage() async {
-    final text = _ctrl.text.trim();
+  Future<void> _sendTextMessage([String? presetText]) async {
+    final text = (presetText ?? _ctrl.text).trim();
     final pid = widget.activePatient?['id']?.toString();
     if (text.isEmpty || _thinking) return;
     if (pid == null) {
@@ -709,7 +710,7 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
       });
       return;
     }
-    _ctrl.clear();
+    if (presetText == null) _ctrl.clear();
     FocusScope.of(context).unfocus();
     setState(() {
       _messages.add(_ChatEntry(role: 'user', text: text));
@@ -1182,95 +1183,267 @@ class _VoiceCareAiScreenState extends State<VoiceCareAiScreen> with SingleTicker
             itemCount: _messages.isEmpty ? 1 : _messages.length,
             itemBuilder: (ctx, i) {
               if (_messages.isEmpty) {
-                return GlassCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        bn ? 'বাংলা বা English-এ সরাসরি কথা বলুন' : 'Talk Naturally in Bangla or English',
-                        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        bn
-                            ? 'উপরের "সরাসরি ভয়েসে কথা বলুন" বাটনে ট্যাপ করুন অথবা নিচে লিখে জিজ্ঞেস করুন। প্রতিটি চ্যাট স্বয়ংক্রিয়ভাবে History-তে সেভ থাকবে!'
-                            : 'Tap "Start Live Voice Talk" or type below. Every conversation is automatically saved to History — tap New or Clear anytime!',
-                        style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 13, height: 1.5),
-                      ),
-                      const SizedBox(height: 12),
-                      _buildVoicePresetBar(),
-                    ],
-                  ),
-                );
-              }
-              final m = _messages[i];
-              final isUser = m.role == 'user';
-              return Align(
-                alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  padding: const EdgeInsets.all(14),
-                  constraints: BoxConstraints(maxWidth: MediaQuery.of(ctx).size.width * 0.85),
-                  decoration: BoxDecoration(
-                    color: isUser
-                        ? MedTrustColors.violet.withValues(alpha: 0.88)
-                        : const Color(0xFF1A1030).withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: !isUser && m.urgency == 'red'
-                          ? MedTrustColors.rose.withValues(alpha: 0.65)
-                          : Colors.white.withValues(alpha: 0.14),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        m.text,
-                        style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.5),
-                      ),
-                      if (!isUser && m.nextSteps.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        for (final step in m.nextSteps.take(3))
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 3),
-                            child: Text(
-                              '• $step',
-                              style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight, height: 1.4),
+                final suggestions = bn
+                    ? [
+                        (Icons.medication_outlined, 'সেকলো ২০-এর মতো বেক্সিমকোর কোন ওষুধ আছে?'),
+                        (Icons.local_hospital_outlined, 'ময়মনসিংহ বিভাগে সেরা ৫ জন মেডিসিন স্পেশালিস্টের নাম বলো'),
+                        (Icons.verified_user_outlined, 'আমার বর্তমান ওষুধগুলো কি একসাথে খাওয়া নিরাপদ?'),
+                        (Icons.schedule_rounded, 'গ্যাস্ট্রিকের ওষুধ খাওয়ার সঠিক সময় কখন?'),
+                      ]
+                    : [
+                        (Icons.medication_outlined, 'What is the Beximco equivalent of Seclo 20mg?'),
+                        (Icons.local_hospital_outlined, 'Top 5 Medicine Specialists in Mymensingh'),
+                        (Icons.verified_user_outlined, 'Are my active medicines safe to take together?'),
+                        (Icons.schedule_rounded, 'When is the best time to take gastric medicine?'),
+                      ];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    GlassCard(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 62,
+                            height: 62,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: MedTrustColors.violetLight.withValues(alpha: 0.65), width: 1.6),
+                              boxShadow: [
+                                BoxShadow(color: MedTrustColors.violet.withValues(alpha: 0.35), blurRadius: 18),
+                              ],
+                            ),
+                            child: ClipOval(
+                              child: Image.asset('assets/icon/medtrust_logo.png', fit: BoxFit.cover),
                             ),
                           ),
-                      ],
-                      if (!isUser) ...[
-                        const SizedBox(height: 8),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () => _speakExistingMessage(m),
+                          const SizedBox(height: 12),
+                          Text(
+                            bn ? 'MedTrust হেলথ অ্যাসিস্ট্যান্ট' : 'MedTrust Care Assistant',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            bn
+                                ? 'ওষুধের বিকল্প (কোম্পানি ও পাওয়ার অনুযায়ী), শহরের সেরা স্পেশালিস্ট ডাক্তার, প্রেসক্রিপশন বা রিপোর্ট — যেকোনো প্রশ্ন বাংলা বা ইংরেজিতে লিখুন অথবা সরাসরি ভয়েসে জিজ্ঞেস করুন।'
+                                : 'Ask about same-generic medicine alternatives by company, top specialist doctors by city, or your prescriptions & labs — by voice or text.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: MedTrustColors.textSecondary, fontSize: 12.5, height: 1.5),
+                          ),
+                          const SizedBox(height: 14),
+                          _buildVoicePresetBar(),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      bn ? 'দ্রুত জিজ্ঞেস করে দেখুন' : 'Try Asking',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: MedTrustColors.textMuted),
+                    ),
+                    const SizedBox(height: 8),
+                    for (final item in suggestions)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: () => _sendTextMessage(item.$2),
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.10),
-                              borderRadius: BorderRadius.circular(14),
+                              color: Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(18),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                             ),
                             child: Row(
-                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
-                                  size: 15,
-                                  color: MedTrustColors.emerald,
+                                Icon(item.$1, size: 18, color: MedTrustColors.violetLight),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    item.$2,
+                                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white),
+                                  ),
                                 ),
-                                const SizedBox(width: 5),
-                                Text(
-                                  _speaking ? (bn ? 'থামান' : 'Stop') : (bn ? 'ভয়েসে শুনুন' : 'Listen'),
-                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
-                                ),
+                                const Icon(Icons.arrow_forward_ios_rounded, size: 13, color: MedTrustColors.textMuted),
                               ],
                             ),
                           ),
                         ),
-                      ],
+                      ),
+                  ],
+                );
+              }
+              final m = _messages[i];
+              final isUser = m.role == 'user';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  mainAxisAlignment: isUser ? MainAxisAlignment.end : MainAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (!isUser) ...[
+                      Container(
+                        width: 30,
+                        height: 30,
+                        margin: const EdgeInsets.only(right: 8, top: 2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          border: Border.all(color: MedTrustColors.violetLight.withValues(alpha: 0.55)),
+                        ),
+                        child: ClipOval(
+                          child: Image.asset('assets/icon/medtrust_logo.png', fit: BoxFit.cover),
+                        ),
+                      ),
                     ],
-                  ),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        constraints: BoxConstraints(maxWidth: MediaQuery.of(ctx).size.width * 0.80),
+                        decoration: BoxDecoration(
+                          gradient: isUser
+                              ? const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [Color(0xFF7C3AED), Color(0xFF5B21B6)],
+                                )
+                              : null,
+                          color: isUser ? null : const Color(0xFF1A1030).withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.only(
+                            topLeft: const Radius.circular(20),
+                            topRight: const Radius.circular(20),
+                            bottomLeft: Radius.circular(isUser ? 20 : 6),
+                            bottomRight: Radius.circular(isUser ? 6 : 20),
+                          ),
+                          border: Border.all(
+                            color: !isUser && m.urgency == 'red'
+                                ? MedTrustColors.rose.withValues(alpha: 0.70)
+                                : Colors.white.withValues(alpha: isUser ? 0.22 : 0.13),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (m.fromVoice)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 5),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.graphic_eq_rounded,
+                                      size: 12,
+                                      color: isUser ? Colors.white70 : MedTrustColors.emerald,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      bn ? 'ভয়েস' : 'Voice',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        color: isUser ? Colors.white70 : MedTrustColors.emerald,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            SelectableText(
+                              m.text,
+                              style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.55),
+                            ),
+                            if (!isUser && m.nextSteps.isNotEmpty) ...[
+                              const SizedBox(height: 9),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.05),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final step in m.nextSteps.take(3))
+                                      Padding(
+                                        padding: const EdgeInsets.only(bottom: 3),
+                                        child: Text(
+                                          '• $step',
+                                          style: const TextStyle(fontSize: 12, color: MedTrustColors.violetLight, height: 1.4),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (!isUser) ...[
+                              const SizedBox(height: 9),
+                              Wrap(
+                                spacing: 8,
+                                children: [
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: () => _speakExistingMessage(m),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: MedTrustColors.emerald.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(color: MedTrustColors.emerald.withValues(alpha: 0.35)),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            _speaking ? Icons.stop_rounded : Icons.volume_up_rounded,
+                                            size: 14,
+                                            color: MedTrustColors.emerald,
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            _speaking ? (bn ? 'থামান' : 'Stop') : (bn ? 'শুনুন' : 'Listen'),
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: MedTrustColors.emerald),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: () {
+                                      Clipboard.setData(ClipboardData(text: m.text));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          duration: const Duration(seconds: 1),
+                                          content: Text(bn ? 'কপি করা হয়েছে' : 'Copied to clipboard'),
+                                        ),
+                                      );
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.08),
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(Icons.copy_rounded, size: 13, color: MedTrustColors.textSecondary),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            bn ? 'কপি' : 'Copy',
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: MedTrustColors.textSecondary),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               );
             },

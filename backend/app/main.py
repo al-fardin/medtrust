@@ -87,11 +87,11 @@ def create_app() -> FastAPI:
     @app.get("/api/app/version")
     def app_version():
         return {
-            "latest_version": "1.5.0",
-            "build_number": 11,
+            "latest_version": "1.6.0",
+            "build_number": 12,
             "download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app-arm64.apk",
             "universal_download_url": "https://github.com/al-fardin/medtrust/releases/latest/download/medtrust-app.apk",
-            "release_notes": "Clean consumer UI (removed all technical/server jargon), smarter therapeutic similarity insights (e.g. Remmo 20 & Seclo 20 both noted as gastric PPIs), and a redesigned side-by-side Medicine Comparison card.",
+            "release_notes": "Added branded Doctor Cat + 'Powered by APC' startup splash screen, connected all 21,000+ Bangladeshi MedEx medicines to AI Chat & Voice (for exact same-generic, same-strength company equivalents), added Live Specialist Doctor Finder ranked by Department Head & Professors, and upgraded the Chat & Voice UI.",
             "force_update": False,
         }
 

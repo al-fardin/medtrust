@@ -8,6 +8,7 @@ import 'screens/auth_screen.dart';
 import 'screens/clinical_screens.dart';
 import 'screens/compare_screen.dart';
 import 'screens/scan_records_screen.dart';
+import 'screens/splash_screen.dart';
 import 'screens/voice_chat_screen.dart';
 import 'services/medtrust_api.dart';
 import 'services/update_service.dart';
@@ -57,6 +58,7 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
   int _refreshNonce = 0;
   bool _isBangla = false;
   bool _booting = true;
+  bool _showSplash = true;
 
   final MedTrustApiClient _api = MedTrustApiClient(baseUrl: defaultBackendUrl);
   Map<String, dynamic>? _currentUser;
@@ -907,6 +909,14 @@ class _MedTrustShellState extends State<MedTrustShell> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
+    if (_showSplash) {
+      return MedTrustSplashScreen(
+        onFinished: () {
+          if (mounted) setState(() => _showSplash = false);
+        },
+      );
+    }
+
     if (_booting) {
       return const ObsidianGlassScaffold(
         child: Scaffold(

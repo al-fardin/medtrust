@@ -10,7 +10,9 @@ from app.db import get_conn
 from app.routers.chat import ensure_chat_session
 from app.services.auth_service import assert_patient_access, get_optional_user
 from app.services.clinical_rules import run_deterministic_audit, scan_emergency_red_flags
+from app.services.doctor_search import build_doctor_rag_context
 from app.services.formulary import FormularyResolver
+from app.services.medex_catalog import get_medex_catalog
 from app.services.openai_client import OpenAIService
 from app.services.voice_engine import clean_text_for_voice, synthesize_neural_speech, transcribe_audio_bytes
 
@@ -221,11 +223,18 @@ async def voice_converse(
             urgency = "red"
             next_steps = [t["action"] for t in emergency["triggers"]]
         else:
-            # Build compact, high-signal local patient context + verified Bangladeshi brand facts (zero hallucination!)
+            # Build compact, high-signal local patient context + 21k MedEx Catalog RAG + Live Specialist Doctor RAG!
             context_lines = []
-            bd_facts = _extract_bd_brand_facts(transcript)
-            if bd_facts:
-                context_lines.append("Verified Bangladeshi Brand Reference Facts (use these exact generics!): " + " | ".join(bd_facts))
+            medex_rag = get_medex_catalog(conn).build_catalog_rag_context(transcript)
+            if medex_rag:
+                context_lines.append(medex_rag)
+            else:
+                bd_facts = _extract_bd_brand_facts(transcript)
+                if bd_facts:
+                    context_lines.append("Verified Bangladeshi Brand Reference Facts (use these exact generics!): " + " | ".join(bd_facts))
+            doctor_rag = await build_doctor_rag_context(transcript, top_k=5)
+            if doctor_rag:
+                context_lines.append(doctor_rag)
             if snap:
                 p = snap["patient"]
                 med_summary = [
@@ -263,18 +272,33 @@ async def voice_converse(
                     )
                     context_lines.append(f"Recent Chat:\n{hist_txt}")
 
+            is_list_answer = bool(doctor_rag)
             lang_rule = (
-                "Reply in warm, natural, everyday Bangladeshi Bengali script (বাংলা অক্ষরে, যেমন একজন দায়িত্বশীল বাংলাদেশি ডাক্তার সরাসরি কথা বলছেন). "
-                "Keep reply short, clear, and direct: 2 to 3 natural spoken sentences ONLY — zero rambling, zero markdown, zero [S1] tags!"
+                (
+                    "Reply in warm, natural Bangladeshi Bengali script (বাংলা অক্ষরে). "
+                    + (
+                        "Present the ranked doctors clearly in concise numbered lines (top 5, starting from Department Head / Professor) so it reads cleanly and sounds natural when spoken."
+                        if is_list_answer
+                        else "Keep reply clear, direct, and conversational: 2 to 4 natural spoken sentences ONLY — cite EXACT brand names, mg strengths & prices from the Verified MedEx Catalog block when provided! Zero markdown, zero [S1] tags."
+                    )
+                )
                 if effective_lang == "bn"
-                else "Reply in warm, natural, direct plain English: 2 to 3 short spoken sentences ONLY — zero rambling, zero markdown!"
+                else (
+                    "Reply in warm, natural plain English. "
+                    + (
+                        "List the ranked top 5 doctors cleanly starting from Department Head / Professor."
+                        if is_list_answer
+                        else "Keep reply crisp and direct: 2 to 4 natural spoken sentences ONLY — cite EXACT brand names, mg strengths & prices from the Verified MedEx Catalog block when provided! Zero markdown."
+                    )
+                )
             )
 
             svc = OpenAIService(conn)
             parsed = svc.chat_json(
                 system_prompt=(
-                    "You are MedTrust, a warm, empathetic, fast Voice Health Companion (like ChatGPT Voice / Gemini Live). "
-                    "Understand the user's exact spoken question and give a direct, realistic, helpful answer grounded in solid medical knowledge and any patient records provided. "
+                    "You are MedTrust, a warm, empathetic, expert Bangladeshi Voice Health Companion (like ChatGPT Voice / Gemini Live). "
+                    "Understand the user's exact spoken question — including Bangladeshi medicine company equivalents (e.g. 'Seclo 20 equivalent from Beximco' -> match exact generic & exact mg from the Verified MedEx Catalog block!) and top specialist doctor searches (use the Live Verified Specialist Doctors list ranked by Department Head / Professor!). "
+                    "NEVER invent or guess brand names, strengths, or doctor names when verified data is provided. "
                     "NEVER tell a patient to stop a physician-prescribed medicine on their own; advise confirming changes with their doctor. "
                     f"{lang_rule}\n"
                     "Return JSON ONLY: {\"reply\": str, \"urgency\": \"green\"|\"amber\"|\"red\", \"next_steps\": [str]}"
